@@ -13,17 +13,17 @@ TILE = (200, 260)
 rng = np.random.default_rng(4)
 
 
-def lettering(text, width, baseline, spacing):
+def lettering(text, width, baseline, spacing, left=0):
     glyphs, names, unit = FONT.getGlyphSet(), FONT.getBestCmap(), FONT["head"].unitsPerEm
     advances = [glyphs[names[ord(c)]].width / unit for c in text]
     size = width / (sum(advances) + spacing * (len(text) - 1))
-    x, paths = 0, []
+    x, paths = left, []
     for c, advance in zip(text, advances):
         pen = SVGPathPen(glyphs, ntos=lambda v: f"{v:.1f}")
         glyphs[names[ord(c)]].draw(TransformPen(pen, (size / unit, 0, 0, -size / unit, x, baseline)))
         paths.append(pen.getCommands())
         x += (advance + spacing) * size
-    return "".join(paths)
+    return paths
 
 
 def wave(amplitude, count=5):
@@ -54,6 +54,8 @@ def meat():
 (ROOT / "public" / "spit.svg").write_text(meat())
 page = ROOT / "index.html"
 html = page.read_text()
-for name, args in {"name": ("DÖNER", 400, 172, 0.02), "kind": ("SIMULATOR", 400, 232, 0.36)}.items():
-    html = re.sub(rf'(<path class="{name}" d=")[^"]*', lambda m: m[1] + lettering(*args), html)
+byline = lettering("by Joshua Swanson", 196, 284, 0.07, 102)
+outlines = {"name": lettering("DÖNER", 400, 172, 0.02), "kind": lettering("SIMULATOR", 400, 232, 0.36), "by": byline[:3], "maker": byline[3:]}
+for name, paths in outlines.items():
+    html = re.sub(rf'(<path class="{name}" d=")[^"]*', lambda m: m[1] + "".join(paths), html)
 page.write_text(html)
