@@ -253,6 +253,7 @@ def rubber_and_plaster():
     save("grime", np.clip(mottled, 0, 1))
 
 
-for make in [floor, wall_tile, ceiling, steel, granite, doner_meat, bread, veg_atlas, sauces, rubber_and_plaster]:
-    if len(sys.argv) == 1 or make.__name__ in sys.argv[1:]:
-        make()
+if __name__ == "__main__":
+    for make in [floor, wall_tile, ceiling, steel, granite, doner_meat, bread, veg_atlas, sauces, rubber_and_plaster]:
+        if len(sys.argv) == 1 or make.__name__ in sys.argv[1:]:
+            make()

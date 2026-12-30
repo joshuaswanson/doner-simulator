@@ -41,6 +41,10 @@ def define_materials():
     mat("veg", diff=G / "veg_diff.jpg", rough=0.38)
     mat("bread", diff=G / "bread_diff.jpg", nor=G / "bread_nor.jpg", rough=0.72, size=0.3)
     mat("crumb", diff=G / "crumb_diff.jpg", nor=G / "crumb_nor.jpg", rough=0.95, size=0.12)
+    mat("board", diff=G / "board_diff.jpg", nor=G / "board_nor.jpg", rough=0.62, size=0.42)
+    mat("oven_enamel", "#4a4641", 0.40, nor=G / "plastic_nor.jpg", size=0.25)
+    mat("oven_stone", "#b59c78", 0.93, nor=G / "plastic_nor.jpg", size=0.12)
+    mat("oven_element", "#ff7a34", emit=8.0)
     mat("wrap", diff=G / "wrap_paper.png", rough=0.7, size=0.22)
     mat("meat", diff=G / "meat_diff.jpg", nor=G / "meat_nor.jpg", rmap=G / "meat_rough.jpg")
     for name in ("garlic", "herb", "hot"):
@@ -318,13 +322,11 @@ def back_counter():
     for y in (1.3, 2.9):
         box("emit", "led_panel", 0.38, y - 0.3, 2.185, 0.46, y + 0.3, 2.196, 0)
 
-    y = 2.36
-    box("fix", "steel", 0.12, y - 0.19, 0.92, 0.56, y + 0.19, 1.04, 0.006)
-    box("fix", "black", 0.14, y - 0.175, 1.04, 0.54, y + 0.175, 1.052, 0.002)
-    box("fix", "steel", 0.12, y - 0.19, 1.075, 0.56, y + 0.19, 1.16, 0.010, rotate=(-14, "Y", (0.12, y, 1.07)))
-    tube("fix", "black", rounded_path([(0.42, y - 0.15, 1.20), (0.63, y - 0.15, 1.22), (0.63, y + 0.15, 1.22), (0.42, y + 0.15, 1.20)], 0.04), 0.011, 12)
-    cylinder("fix", "black", (0.56, y + 0.1, 0.98), 0.018, 0.022, 20, axis="x")
-    box("emit", "indicator", 0.561, y - 0.06, 0.975, 0.563, y - 0.045, 0.985, 0)
+    oven(2.36)
+    box("vtx", "board", 0.20, 3.50, 0.909, 0.60, 3.90, 0.935, 0.004, segments=2)
+    for x in (0.23, 0.57):
+        for yy in (3.53, 3.87):
+            cylinder("vtx", "rubber", (x, yy, 0.905), 0.010, 0.005, 14, 0.001)
 
     y = 3.05
     box("fix", "steel", 0.06, y - 0.30, 0.906, 0.66, y + 0.30, 0.93, 0.004)
@@ -373,9 +375,54 @@ def back_counter():
         cup_stack((0.09, 4.26 + i * 0.10, 1.52), 6 + (i * 3) % 5)
     for i in range(3):
         takeaway_boxes((0.13, 4.86 + i * 0.17, 1.52), 5 - i)
-    tube("fix", "chrome", [(0.03, 2.05, 1.32), (0.03, 2.75, 1.32)], 0.006, 10)
+    tube("fix", "chrome", [(0.03, 3.45, 1.56), (0.03, 4.02, 1.56)], 0.006, 10)
     for i, size in enumerate((0.05, 0.042, 0.05)):
-        hanging_ladle((0.045, 2.16 + i * 0.16, 1.32), size)
+        hanging_ladle((0.045, 3.56 + i * 0.17, 1.56), size)
+
+
+def oven(y):
+    """A countertop stone oven with its door shut; the door is a separate part hinged along its lower edge at x 0.565, z 0.955."""
+    half, x0, x1 = 0.215, 0.05, 0.558
+    inner, back, low, high = 0.196, 0.105, 0.968, 1.196
+    for x in (0.10, 0.51):
+        for side in (-1, 1):
+            cylinder("fix", "rubber", (x, y + side * 0.18, 0.905), 0.018, 0.022, 20)
+    box("fix", "steel", x0, y - half, 0.925, x1, y + half, low - 0.004, 0.004, segments=2)
+    box("fix", "steel", x0, y - half, high + 0.004, x1, y + half, 1.286, 0.006, segments=3)
+    box("fix", "steel", x0, y - half, low - 0.006, back - 0.004, y + half, high + 0.006, 0.003)
+    for side in (-1, 1):
+        lo, hi = sorted((y + side * (inner + 0.004), y + side * half))
+        box("fix", "steel", x0, lo, low - 0.006, x1, hi, high + 0.006, 0.003)
+    a, b = y - inner, y + inner
+    grid_quad("fix", "oven_enamel", (back, a, low), (0, 1, 0), (0, 0, 1), 2 * inner, high - low, 0.05)
+    grid_quad("fix", "oven_enamel", (x1, a, low), (-1, 0, 0), (0, 0, 1), x1 - back, high - low, 0.05)
+    grid_quad("fix", "oven_enamel", (back, b, low), (1, 0, 0), (0, 0, 1), x1 - back, high - low, 0.05)
+    grid_quad("fix", "oven_enamel", (back, b, high), (1, 0, 0), (0, -1, 0), x1 - back, 2 * inner, 0.05)
+    grid_quad("fix", "oven_enamel", (back, a, low), (1, 0, 0), (0, 1, 0), x1 - back, 2 * inner, 0.05)
+    box("fix", "oven_stone", back + 0.006, a + 0.003, low, x1 - 0.022, b - 0.003, 0.985, 0.002)
+    for i in range(3):
+        x = 0.18 + i * 0.14
+        tube("emit", "oven_element", [(x, a + 0.002, 1.180), (x, b - 0.002, 1.180)], 0.0045, 10)
+        for side in (-1, 1):
+            cylinder("fix", "ceramic", (x, y + side * (inner - 0.008) - 0.008, 1.180), 0.008, 0.016, 14, axis="y")
+    for k, dy in enumerate((0.055, 0.150)):
+        cylinder("fix", "black", (x1, y + dy, 1.244), 0.021, 0.021, 28, axis="x")
+        mark = box("fix", "white_plastic", x1 + 0.0205, y + dy - 0.001, 1.248, x1 + 0.0220, y + dy + 0.001, 1.262, 0)
+        turn = Matrix.Translation((0, y + dy, 1.244)) @ Matrix.Rotation(math.radians(-50 + 110 * k), 4, "X") @ Matrix.Translation((0, -y - dy, -1.244))
+        mark.data.transform(turn)
+    cylinder("fix", "black", (x1, y - 0.020, 1.244), 0.008, 0.003, 20, axis="x")
+    for k in range(7):
+        box("fix", "black", x1 - 0.001, y - 0.185 + k * 0.017, 1.226, x1 + 0.0006, y - 0.177 + k * 0.017, 1.262, 0)
+
+    d0, d1, bottom, top, rail = 0.561, 0.583, 0.957, 1.203, 0.030
+    for part in [(y - half, bottom, y + half, bottom + rail), (y - half, top - rail - 0.012, y + half, top),
+                 (y - half, bottom + rail, y - half + rail, top - rail - 0.012), (y + half - rail, bottom + rail, y + half, top - rail - 0.012)]:
+        box("ovendoor", "steel", d0, part[0], part[1], d1, part[2], part[3], 0.0015)
+    for side in (-1, 1):
+        tube("ovendoor", "chrome", [(d1 - 0.002, y + side * 0.150, 1.182), (0.614, y + side * 0.150, 1.182)], 0.0055, 12)
+    tube("ovendoor", "chrome", [(0.614, y - 0.172, 1.182), (0.614, y + 0.172, 1.182)], 0.0085, 18)
+    a, b, c, d = y - half + rail - 0.002, y + half - rail + 0.002, bottom + rail - 0.002, top - rail - 0.010
+    quad("ovenglass", "glass", [(0.574, a, c), (0.574, b, c), (0.574, b, d), (0.574, a, d)])
 
 
 def knife(position, turn, length=0.30):
@@ -409,9 +456,12 @@ def takeaway_boxes(position, count):
         box("vtx", "white_plastic", x - 0.075, y - 0.07, z + i * 0.036, x + 0.075, y + 0.07, z + 0.034 + i * 0.036, 0.006)
 
 
-def fladenbrot(center, r=0.135, h=0.038, turn=0, group="vtx", arc=TAU, seeds=60):
+def fladenbrot(center, r=0.135, h=0.038, turn=0, group="vtx", arc=TAU, seeds=60, dome=False):
     x, y, z = center
     profile = [(0, 0), (r * 0.9, 0), (r * 0.985, h * 0.25), (r, h * 0.5), (r * 0.96, h * 0.8), (r * 0.82, h), (r * 0.5, h * 0.93), (0, h * 0.97)]
+    if dome:
+        rise = lambda q: h * max(0.0, 1 - q**2.4) ** 0.54
+        profile = [(0, 0), (r * 0.98, 0)] + [(r * q, rise(q)) for q in np.sin(np.linspace(1, 0, 15) * math.pi / 2)]
     obj = lathe(group, "bread", profile, (0, 0, 0), 44, "cap", arc=arc)
     bump = np.random.default_rng(int(abs(x * 1000 + y * 777 + z * 3331)))
     phase = bump.uniform(0, TAU, 3)
@@ -420,16 +470,17 @@ def fladenbrot(center, r=0.135, h=0.038, turn=0, group="vtx", arc=TAU, seeds=60)
         rr = math.hypot(v.co.x, v.co.y) / r
         v.co.x *= 1 + 0.02 * math.sin(3 * a + phase[0])
         v.co.y *= 1 + 0.02 * math.sin(2 * a + phase[1])
-        if v.co.z > h * 0.6:
+        if v.co.z > h * 0.6 and not dome:
             v.co.z += 0.0035 * math.sin(v.co.x * 130 + phase[2]) * math.sin(v.co.y * 130) * (1 - rr * 0.5)
     vertices, faces = [], []
     for _ in range(seeds):
         a, rr = bump.uniform(0, arc), r * 0.85 * math.sqrt(bump.uniform(0.02, 1))
         c, s = math.cos(a) * rr, math.sin(a) * rr
+        lift = rise(rr / r) if dome else h * 0.985
         yaw = bump.uniform(0, TAU)
         base = len(vertices)
         for px, py, pz in ((0.0022, 0, 0), (0, 0.0012, 0), (-0.0016, 0, 0), (0, -0.0012, 0), (0, 0, 0.0009)):
-            vertices.append((c + px * math.cos(yaw) - py * math.sin(yaw), s + px * math.sin(yaw) + py * math.cos(yaw), h * 0.985 + pz))
+            vertices.append((c + px * math.cos(yaw) - py * math.sin(yaw), s + px * math.sin(yaw) + py * math.cos(yaw), lift + pz))
         faces += [(base, base + 1, base + 4), (base + 1, base + 2, base + 4), (base + 2, base + 3, base + 4), (base + 3, base, base + 4)]
     if faces:
         seeds_obj = add(group, make_mesh(vertices, faces, [(0.4, 0.5)] * (len(faces) * 3), True), "crumb")
@@ -440,32 +491,32 @@ def fladenbrot(center, r=0.135, h=0.038, turn=0, group="vtx", arc=TAU, seeds=60)
 
 def doner_sandwich(position, turn, group="vtx", wrapped=True):
     before = len(groups.get(group, []))
-    r, arc = 0.15, math.radians(100)
-    lower = fladenbrot((0, 0, 0), r, 0.024, 0, group, arc, 0)
-    upper = fladenbrot((0, 0, 0), r, 0.028, 0, group, arc, 70)
+    r, arc = 0.094, math.radians(170)
+    lower = fladenbrot((0, 0, 0), r, 0.018, 0, group, seeds=0)
+    upper = fladenbrot((0, 0, 0), r, 0.0375, 0, group, seeds=150, dome=True)
     middle = Vector((math.cos(arc / 2), math.sin(arc / 2), 0))
     hinge = middle * r * 0.95
     side = middle.cross(Vector((0, 0, 1)))
-    lift = Matrix.Translation(hinge + Vector((0, 0, 0.03))) @ Matrix.Rotation(math.radians(24), 4, side) @ Matrix.Translation(-hinge)
+    lift = Matrix.Translation(hinge + Vector((0, 0, 0.018))) @ Matrix.Rotation(math.radians(-27), 4, side) @ Matrix.Translation(-hinge)
     for obj in groups[group][before:]:
         if obj is not lower:
             obj.data.transform(lift)
     for level, (kind, count, length, width, thick) in enumerate([("lettuce", 55, 0.06, 0.017, 0.0012), ("meat", 90, 0.044, 0.017, 0.0035), ("red_cabbage", 60, 0.05, 0.003, 0.002),
                                                                 ("white_cabbage", 45, 0.05, 0.003, 0.002), ("meat", 40, 0.040, 0.016, 0.0035), ("onion", 14, 0.04, 0.004, 0.0015)]):
         start = len(groups[group])
-        shreds(group, kind, (0, 0, 0), (0.040, 0.070), 0.010, count, length, width, thick, 1.0, 0.002 if kind == "lettuce" else 0, 0.4, fill=False)
+        shreds(group, kind, (0, 0, 0), (0.036, 0.062), 0.007, count, length, width, thick, 1.0, 0.002 if kind == "lettuce" else 0, 0.4, fill=False)
         for obj in groups[group][start:]:
-            obj.data.transform(Matrix.Translation((*(middle * 0.062).xy, 0.022 + level * 0.0075)) @ Matrix.Rotation(arc / 2, 4, "Z"))
+            obj.data.transform(Matrix.Translation((*(middle * -0.056).xy, 0.017 + level * 0.0062)) @ Matrix.Rotation(arc / 2, 4, "Z"))
     for k, offset in enumerate((-0.05, 0.0, 0.048)):
         across = Vector((-middle.y, middle.x, 0))
-        spot = middle * 0.022 + across * offset
-        veg_slice(group, "tomato" if k != 1 else "cucumber", (spot.x, spot.y, 0.050), 0.026, 0.004, 0.35, arc / 2 + math.pi)
+        spot = middle * -0.078 + across * offset
+        veg_slice(group, "tomato" if k != 1 else "cucumber", (spot.x, spot.y, 0.038), 0.026, 0.004, 0.35, arc / 2 + math.pi)
     if wrapped:
         sheet = []
         n = 16
         for j in range(n + 1):
             for i in range(n + 1):
-                a, q = arc * 1.12 * i / n - 0.06 * arc, 0.62 + 0.46 * j / n
+                a, q = arc * 1.12 * i / n - 0.06 * arc, 0.35 + 0.75 * j / n
                 sheet.append((r * q * math.cos(a), r * q * math.sin(a), -0.003 + 0.052 * max(0, (j / n - 0.7) / 0.3) ** 1.5 + 0.002 * math.sin(i * 1.9 + j)))
         faces = [(j * (n + 1) + i, j * (n + 1) + i + 1, (j + 1) * (n + 1) + i + 1, (j + 1) * (n + 1) + i) for j in range(n) for i in range(n)]
         faces += [tuple(reversed(f)) for f in faces]
@@ -537,8 +588,6 @@ def serving_counter():
         lathe("fix", "steel", [(0, 0), (0.078, 0), (0.082, 0.004), (0.082, 0.12), (0.090, 0.123), (0.090, 0.126), (0.079, 0.126), (0.079, 0.02)], (cx, cy, 0.92), 40, "metric")
         lathe("vtx", f"sauce_{sauce}", [(0.0785, 0.0), (0.05, 0.001), (0, 0.0005)], (cx, cy, 1.018), 32, "cap")
         tube("fix", "chrome", rounded_path([(cx + 0.02, cy, 1.0), (cx - 0.05, cy + 0.02, 1.10), (cx - 0.14, cy + 0.04, 1.19)], 0.03), 0.0045, 10)
-    for level in range(5):
-        fladenbrot((1.95, 1.02, 0.945 + level * 0.040), 0.138, 0.040, level * 1.3)
     box("vtx", "oak", 1.79, 0.86, 0.92, 2.11, 1.18, 0.942, 0.004, segments=2)
     doner_sandwich((1.99, 1.61, 0.930), 200)
     open_tray("vtx", "steel", 1.79, 1.33, 2.13, 1.72, 0.921, 0.934)
@@ -569,8 +618,6 @@ def serving_counter():
     for dx, dy in ((0.04, 0.03), (-0.045, 0.02), (0.0, -0.05)):
         tea_glass((tray_x + dx, tray_y + dy, 0.926))
 
-    for i in range(4):
-        fladenbrot((1.80, 2.18, top_z + 0.018 + i * 0.038), 0.13, 0.038, i * 2.1)
     for i in range(3):
         takeaway_boxes((1.80, 2.62 + i * 0.16, top_z + 0.016), 4 + i % 2)
     for i in range(14):
