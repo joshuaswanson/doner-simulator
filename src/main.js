@@ -35,7 +35,9 @@ const NIGHT_SKY = new THREE.Color(0.012, 0.016, 0.032);
 const NEVER_IN_FLOOR_MIRROR = /^(veg|yellow_onion|potted_plant|plastic_bottle|bread|crumb|meat|lemon|oil)/;
 
 const HANDHELD = matchMedia('(pointer: coarse)').matches || new URLSearchParams(location.search).has('lite');
-const ASSETS = HANDHELD ? '/assets/lite' : '/assets';
+const COMMON = `${import.meta.env.BASE_URL}assets`;
+const FULL = import.meta.env.DEV && !new URLSearchParams(location.search).has('web') ? COMMON : `${COMMON}/web`;
+const ASSETS = HANDHELD ? `${COMMON}/lite` : FULL;
 
 const renderer = new THREE.WebGLRenderer({ antialias: false, powerPreference: 'high-performance' });
 renderer.toneMapping = THREE.AgXToneMapping;
@@ -56,7 +58,7 @@ manager.onProgress = (_, loaded, total) => {
 };
 
 const exr = new EXRLoader(manager);
-const models = new GLTFLoader(manager).setDRACOLoader(new DRACOLoader().setDecoderPath('/draco/'));
+const models = new GLTFLoader(manager).setDRACOLoader(new DRACOLoader().setDecoderPath(`${import.meta.env.BASE_URL}draco/`));
 
 async function loadLight(name) {
   const texture = await exr.loadAsync(`${ASSETS}/light_${name}.exr`);
@@ -80,16 +82,16 @@ async function loadShop() {
     loadLight('spit_kalb'),
     loadLight('spit_haehnchen'),
     models.loadAsync(`${ASSETS}/street.glb`),
-    models.loadAsync('/assets/slicer.glb'),
-    fetch('/assets/colliders.json').then((response) => response.json()),
+    models.loadAsync(`${COMMON}/slicer.glb`),
+    fetch(`${COMMON}/colliders.json`).then((response) => response.json()),
     loadLight('wc'),
     models.loadAsync(`${ASSETS}/wc.glb`),
-    fetch('/assets/liquids.json').then((response) => response.json()),
+    fetch(`${COMMON}/liquids.json`).then((response) => response.json()),
     models.loadAsync(`${ASSETS}/bread.glb`),
     loadLight('backroom'),
     models.loadAsync(`${ASSETS}/backroom.glb`),
-    models.loadAsync('/assets/extinguisher.glb'),
-    loadLightVolume('/assets/light_volume.bin'),
+    models.loadAsync(`${COMMON}/extinguisher.glb`),
+    loadLightVolume(`${COMMON}/light_volume.bin`),
   ]);
   const lightmaps = { shell: asGltfLightmap(shellLight), fix: asGltfLightmap(fixtureLight), street: asGltfLightmap(streetLight), wc: asGltfLightmap(washroomLight), back: asGltfLightmap(backroomLight) };
   const spitLights = { spit_kalb: kalbLight, spit_haehnchen: haehnchenLight };
