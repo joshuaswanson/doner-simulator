@@ -40,7 +40,9 @@ const scene = new THREE.Scene();
 scene.background = NIGHT_SKY;
 const camera = new THREE.PerspectiveCamera(64, 1, 0.04, 120);
 
-const progressBar = document.querySelector('#progress i');
+const splash = document.querySelector('#splash');
+const unstacked = splash.querySelector('.bare');
+let stacked = 0;
 const manager = new THREE.LoadingManager();
 manager.onProgress = (_, loaded, total) => (progressBar.style.width = `${(loaded / total) * 100}%`);
 
@@ -442,4 +444,5 @@ if (import.meta.env.DEV) window.shop = { renderer, scene, camera, player, bloom,
 
 renderer.setAnimationLoop(frame);
 renderer.domElement.classList.add('ready');
-document.querySelector('#progress').style.opacity = 0;
+splash.addEventListener('transitionend', ({ target }) => target === splash && splash.remove());
+splash.classList.add('done');
