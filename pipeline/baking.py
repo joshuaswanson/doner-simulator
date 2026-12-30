@@ -1,0 +1,177 @@
+import json
+import sys
+import time
+from pathlib import Path
+
+import bpy
+import numpy as np
+
+sys.path.insert(0, str(Path(__file__).parent))
+import kit
+from denoise import denoise
+
+ROOT = Path(__file__).parent.parent
+OUT = ROOT / "public" / "assets"
+OUT.mkdir(parents=True, exist_ok=True)
+options = sys.argv[sys.argv.index("--") + 1:] if "--" in sys.argv else []
+PREVIEW = "preview" in options
+VERTEX_RANGE = 16.0
+
+started = time.time()
+
+
+def log(*parts):
+    print(f"[{time.time() - started:6.0f}s]", *parts, flush=True)
+
+
+def use_gpu():
+    preferences = bpy.context.preferences.addons["cycles"].preferences
+    preferences.compute_device_type = "METAL"
+    preferences.get_devices()
+    for device in preferences.devices:
+        device.use = device.type == "METAL"
+    scene = bpy.context.scene
+    scene.render.engine = "CYCLES"
+    scene.cycles.device = "GPU"
+    scene.cycles.use_denoising = True
+    scene.cycles.denoiser = "OPENIMAGEDENOISE"
+    scene.cycles.max_bounces = 8
+    scene.cycles.diffuse_bounces = 6
+    scene.cycles.sample_clamp_indirect = 12
+    scene.cycles.caustics_reflective = scene.cycles.caustics_refractive = False
+
+
+def principled(material):
+    return next((n for n in material.node_tree.nodes if n.type == "BSDF_PRINCIPLED"), None)
+
+
+def select(objects):
+    bpy.ops.object.select_all(action="DESELECT")
+    for obj in objects:
+        obj.select_set(True)
+    bpy.context.view_layer.objects.active = objects[0]
+
+
+def join(name):
+    objects = kit.groups[name]
+    select(objects)
+    if len(objects) > 1:
+        bpy.ops.object.join()
+    merged = bpy.context.view_layer.objects.active
+    merged.name = name
+    merged.data.name = name
+    log("joined", name, len(merged.data.vertices), "vertices")
+    return merged
+
+
+def lightmap_uv(obj):
+    layer = obj.data.uv_layers.new(name="Lightmap")
+    obj.data.uv_layers.active = layer
+    select([obj])
+    bpy.ops.object.mode_set(mode="EDIT")
+    bpy.ops.mesh.select_all(action="SELECT")
+    bpy.ops.uv.smart_project(angle_limit=1.15, island_margin=0.0009, margin_method="FRACTION", area_weight=0.0, scale_to_bounds=False)
+    bpy.ops.object.mode_set(mode="OBJECT")
+    log("unwrapped", obj.name)
+
+
+class MatteMetals:
+    """Metals have no diffuse response, so they are baked as matte grey to record the light reaching them."""
+
+    def __enter__(self):
+        self.saved = []
+        for material in bpy.data.materials:
+            shader = principled(material) if material.use_nodes else None
+            if not shader:
+                continue
+            socket = shader.inputs["Metallic"]
+            source = socket.links[0].from_socket if socket.links else None
+            self.saved.append((material, socket.default_value, source))
+            if source:
+                material.node_tree.links.remove(socket.links[0])
+            socket.default_value = 0
+
+    def __exit__(self, *_):
+        for material, value, source in self.saved:
+            socket = principled(material).inputs["Metallic"]
+            socket.default_value = value
+            if source:
+                material.node_tree.links.new(source, socket)
+
+
+def bake_image(obj, name, width, height, samples):
+    image = bpy.data.images.new(name, width, height, float_buffer=True, alpha=False)
+    image.colorspace_settings.name = "Non-Color"
+    added = []
+    for slot in obj.material_slots:
+        nodes = slot.material.node_tree.nodes
+        node = nodes.new("ShaderNodeTexImage")
+        node.image = image
+        nodes.active = node
+        added.append((nodes, node))
+    scene = bpy.context.scene
+    scene.cycles.samples = samples
+    select([obj])
+    bpy.ops.object.bake(type="DIFFUSE", pass_filter={"DIRECT", "INDIRECT"}, margin=12, margin_type="EXTEND", use_clear=True)
+    for nodes, node in added:
+        nodes.remove(node)
+    clean(image, width, height)
+    settings = scene.render.image_settings
+    settings.file_format, settings.color_depth, settings.exr_codec = "OPEN_EXR", "16", "ZIP"
+    settings.color_mode = "RGB"
+    scene.view_settings.view_transform = "Raw"
+    path = OUT / f"{name}.exr"
+    image.save_render(str(path), scene=scene)
+    log("baked", name, f"{path.stat().st_size / 1e6:.1f} MB")
+
+
+def clean(image, width, height):
+    pixels = np.empty(width * height * 4, dtype=np.float32)
+    image.pixels.foreach_get(pixels)
+    pixels = pixels.reshape(height, width, 4)
+    pixels[..., :3] = denoise(pixels[..., :3])
+    image.pixels.foreach_set(pixels.ravel())
+    image.update()
+
+
+def bake_vertices(obj, samples):
+    attribute = obj.data.color_attributes.new("Baked", "FLOAT_COLOR", "POINT")
+    obj.data.color_attributes.active_color = attribute
+    obj.data.color_attributes.render_color_index = obj.data.color_attributes.active_color_index
+    bpy.context.scene.cycles.samples = samples
+    select([obj])
+    bpy.ops.object.bake(type="DIFFUSE", pass_filter={"DIRECT", "INDIRECT"}, target="VERTEX_COLORS", use_clear=True)
+    attribute = obj.data.color_attributes["Baked"]
+    values = np.empty(len(attribute.data) * 4, dtype=np.float32)
+    attribute.data.foreach_get("color", values)
+    values = values.reshape(-1, 4)
+    log("vertex light mean", values[:, :3].mean(), "max", values[:, :3].max())
+    values[:, :3] = np.sqrt(np.clip(values[:, :3] / VERTEX_RANGE, 0, 1))
+    values[:, 3] = 1
+    attribute.data.foreach_set("color", values.ravel())
+
+
+def camera(position, target, lens=20):
+    data = bpy.data.cameras.new("camera")
+    data.lens = lens
+    obj = bpy.data.objects.new("camera", data)
+    bpy.context.scene.collection.objects.link(obj)
+    from mathutils import Vector
+    obj.location = position
+    obj.rotation_euler = (Vector(target) - Vector(position)).to_track_quat("-Z", "Y").to_euler()
+    return obj
+
+
+def export(filename, objects=None):
+    if objects:
+        select(objects)
+    bpy.ops.export_scene.gltf(filepath=str(OUT / filename), export_format="GLB", export_yup=True, export_apply=False,
+                              use_selection=bool(objects), export_vertex_color="ACTIVE", export_all_vertex_colors=False,
+                              export_animations=False, export_tangents=False, export_image_format="AUTO")
+    log("exported", filename, f"{(OUT / filename).stat().st_size / 1e6:.0f} MB")
+
+
+def show_material_uv(objects):
+    for obj in objects:
+        obj.data.uv_layers.active = obj.data.uv_layers["UVMap"]
+        obj.data.uv_layers["UVMap"].active_render = True
