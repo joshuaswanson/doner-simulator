@@ -1,0 +1,293 @@
+import * as THREE from 'three';
+
+const PER_SHAPE = 500;
+const SHAPES = 3;
+const GRID = 56;
+const GRAVITY = 9.81;
+const PAN = { x0: 0.17, x1: 0.625, halfDepth: 0.245, y: 0.957 };
+const DISH = { radius: 0.15, y: 0.998 };
+const PIECE_THICKNESS = 0.0042;
+
+function flakeGeometry(seed) {
+  const random = (() => {
+    let state = seed * 7919 + 13;
+    return () => ((state = (state * 16807) % 2147483647) / 2147483647);
+  })();
+  const along = 10;
+  const across = 4;
+  const [bend, twist, wave] = [(random() - 0.5) * 1.6 + 1.1, (random() - 0.5) * 1.3, random() * 6];
+  const outline = Array.from({ length: along + 1 }, (_, i) => {
+    const t = i / along;
+    return { width: 0.0070 * Math.sin(Math.PI * (0.10 + 0.80 * t)) ** 0.3 * (0.70 + random() * 0.55), shift: (random() - 0.5) * 0.004 };
+  });
+  const positions = [];
+  const uvs = [];
+  const crusts = [];
+  const indices = [];
+  for (const side of [1, -1]) {
+    const base = positions.length / 3;
+    for (let i = 0; i <= along; i++) {
+      const t = i / along - 0.5;
+      const angle = t * bend;
+      const radius = 0.042 / Math.max(Math.abs(bend), 0.2);
+      for (let j = 0; j <= across; j++) {
+        const s = (j / across - 0.5) * 2;
+        const z = s * outline[i].width + outline[i].shift;
+        const thickness = 0.0015 * (1 - s * s * 0.75) * side;
+        const curl = 0.0022 * s * s + 0.0016 * Math.sin(wave + t * 11 + s * 2);
+        const lift = radius * (1 - Math.cos(angle)) * Math.sign(bend) + curl + z * Math.sin(t * twist) + thickness;
+        positions.push(radius * Math.sin(angle), lift, z * Math.cos(t * twist));
+        uvs.push(seed * 0.31 + t * 0.10, seed * 0.17 + s * 0.022);
+        crusts.push(side > 0 ? 1 : 0);
+      }
+    }
+    for (let i = 0; i < along; i++) {
+      for (let j = 0; j < across; j++) {
+        const a = base + i * (across + 1) + j;
+        const b = a + across + 1;
+        if (side > 0) indices.push(a, a + 1, b, b, a + 1, b + 1);
+        else indices.push(a, b, a + 1, b, b + 1, a + 1);
+      }
+    }
+  }
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  geometry.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+  geometry.setAttribute('crust', new THREE.Float32BufferAttribute(crusts, 1));
+  geometry.setIndex(indices);
+  geometry.computeVertexNormals();
+  return geometry;
+}
+
+function flakeMaterial(meat) {
+  const material = new THREE.MeshStandardMaterial({ map: meat.map, roughness: 0.42, envMapIntensity: 0 });
+  material.onBeforeCompile = (shader) => {
+    shader.vertexShader = shader.vertexShader
+      .replace('#include <common>', '#include <common>\nattribute float crust; attribute vec4 glow; attribute float tone; varying float vCrust; varying vec4 vGlow; varying float vTone; varying vec3 vUpward;')
+      .replace('#include <project_vertex>', '#include <project_vertex>\nvCrust = crust; vGlow = glow; vTone = tone; vUpward = normalize( mat3( modelMatrix ) * mat3( instanceMatrix ) * objectNormal );');
+    shader.fragmentShader = shader.fragmentShader
+      .replace('#include <common>', '#include <common>\nvarying float vCrust; varying vec4 vGlow; varying float vTone; varying vec3 vUpward;')
+      .replace('#include <map_fragment>', /* glsl */ `
+        vec3 grain = texture2D( map, vMapUv + vTone ).rgb;
+        float fibre = dot( grain, vec3( 0.5, 0.4, 0.1 ) );
+        vec3 juicy = mix( vec3( 0.50, 0.23, 0.115 ), vec3( 0.92, 0.58, 0.36 ), clamp( fibre * 2.4, 0.0, 1.0 ) );
+        diffuseColor.rgb = mix( juicy, grain * 1.35, clamp( vCrust * 0.60 + vTone * 0.4 - 0.15, 0.0, 1.0 ) );`)
+      .replace('#include <lights_fragment_maps>', /* glsl */ `
+        float facing = gl_FrontFacing ? vUpward.y : - vUpward.y;
+        float buried = vGlow.a * ( 0.62 + 0.38 * facing );
+        irradiance += vGlow.rgb * PI * buried;
+        vec3 halfway = normalize( geometryViewDir + normalize( ( viewMatrix * vec4( 0.25, 1.0, 0.0, 0.0 ) ).xyz ) );
+        radiance += vGlow.rgb * buried * ( 0.4 + 5.0 * pow( max( dot( normal, halfway ), 0.0 ), 26.0 ) );`);
+  };
+  return material;
+}
+
+/** Strips of cut meat: they tumble off the blade, bounce off the cone and settle on a growing heap. */
+export class Flakes {
+  constructor(scene, meatMaterial) {
+    const material = flakeMaterial(meatMaterial);
+    material.side = THREE.DoubleSide;
+    this.shapes = Array.from({ length: SHAPES }, (_, i) => {
+      const mesh = new THREE.InstancedMesh(flakeGeometry(i + 1), material, PER_SHAPE);
+      mesh.frustumCulled = false;
+      mesh.count = 0;
+      mesh.geometry.setAttribute('glow', new THREE.InstancedBufferAttribute(new Float32Array(PER_SHAPE * 4), 4));
+      mesh.geometry.setAttribute('tone', new THREE.InstancedBufferAttribute(new Float32Array(PER_SHAPE), 1));
+      scene.add(mesh);
+      return { mesh, next: 0, pieces: [] };
+    });
+    this.turn = 0;
+    this.heaps = new Map();
+    this.matrix = new THREE.Matrix4();
+    this.scale = new THREE.Vector3();
+    this.spun = new THREE.Quaternion();
+  }
+
+  heapFor(surface) {
+    if (!this.heaps.has(surface)) {
+      const heights = new Float32Array(GRID * GRID);
+      for (let i = 0; i < GRID * GRID; i++) {
+        const [x, z] = this.cellCentre(surface, i);
+        heights[i] = Math.hypot(x - surface.axis.x, z - surface.axis.z) < DISH.radius ? DISH.y : PAN.y;
+      }
+      this.heaps.set(surface, heights);
+    }
+    return this.heaps.get(surface);
+  }
+
+  cellCentre(surface, index) {
+    const column = index % GRID;
+    const row = Math.floor(index / GRID);
+    return [PAN.x0 + ((column + 0.5) / GRID) * (PAN.x1 - PAN.x0), surface.axis.z - PAN.halfDepth + ((row + 0.5) / GRID) * 2 * PAN.halfDepth];
+  }
+
+  cellIndex(surface, x, z) {
+    const column = THREE.MathUtils.clamp(Math.floor(((x - PAN.x0) / (PAN.x1 - PAN.x0)) * GRID), 0, GRID - 1);
+    const row = THREE.MathUtils.clamp(Math.floor(((z - surface.axis.z + PAN.halfDepth) / (2 * PAN.halfDepth)) * GRID), 0, GRID - 1);
+    return row * GRID + column;
+  }
+
+  spawn(surface, point, outward, drag) {
+    const shape = this.shapes[this.turn++ % SHAPES];
+    const index = shape.next;
+    shape.next = (shape.next + 1) % PER_SHAPE;
+    shape.mesh.count = Math.max(shape.mesh.count, index + 1);
+    const size = 0.75 + Math.random() * 0.65;
+    const light = surface.lightAt(Math.atan2(-outward.z, outward.x), (point.y - surface.axis.y) / surface.height);
+    const replaced = shape.pieces[index];
+    if (replaced?.landedAt !== undefined) this.pile(replaced, -1);
+    const piece = {
+      surface,
+      index,
+      size,
+      position: point.clone().addScaledVector(outward, 0.006),
+      velocity: outward.clone().multiplyScalar(0.03 + Math.random() * 0.13).addScaledVector(drag, (Math.random() - 0.3) * 0.16).setY(-0.10 - Math.random() * 0.25),
+      quaternion: new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), outward).multiply(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), Math.PI / 2 + (Math.random() - 0.5))),
+      spin: new THREE.Vector3(Math.random() - 0.5, Math.random() - 0.5, Math.random() - 0.5).multiplyScalar(11),
+      light,
+      resting: false,
+      age: 0,
+    };
+    shape.pieces[index] = piece;
+    shape.mesh.geometry.getAttribute('tone').setX(index, Math.random());
+    shape.mesh.geometry.getAttribute('tone').needsUpdate = true;
+    this.paint(shape, piece, 1);
+  }
+
+  paint(shape, piece, openness) {
+    const glow = shape.mesh.geometry.getAttribute('glow');
+    const luma = piece.light[0] * 0.3 + piece.light[1] * 0.55 + piece.light[2] * 0.15;
+    const [r, g, b] = piece.light.map((c, i) => THREE.MathUtils.lerp(c, luma * [1.12, 1, 0.86][i], 0.62) * 1.7);
+    glow.setXYZW(piece.index, r, g, b, openness);
+    glow.needsUpdate = true;
+  }
+
+  update(dt) {
+    for (const shape of this.shapes) {
+      let moved = false;
+      for (const piece of shape.pieces) {
+        if (!piece || piece.resting) continue;
+        moved = true;
+        const steps = Math.ceil(dt / 0.008);
+        for (let i = 0; i < steps && !piece.settling; i++) this.fall(piece, dt / steps);
+        if (piece.settling) this.settle(shape, piece, dt);
+        this.scale.setScalar(piece.size * Math.min(1, 0.35 + piece.age * 9));
+        shape.mesh.setMatrixAt(piece.index, this.matrix.compose(piece.position, piece.quaternion, this.scale));
+        piece.age += dt;
+      }
+      if (moved) shape.mesh.instanceMatrix.needsUpdate = true;
+    }
+  }
+
+  fall(piece, dt) {
+    const { position, velocity, surface, spin } = piece;
+    velocity.y -= GRAVITY * dt;
+    velocity.multiplyScalar(1 - 1.5 * dt);
+    position.addScaledVector(velocity, dt);
+    this.spun.set(spin.x * dt * 0.5, spin.y * dt * 0.5, spin.z * dt * 0.5, 1).normalize();
+    piece.quaternion.premultiply(this.spun);
+
+    const dx = position.x - surface.axis.x;
+    const dz = position.z - surface.axis.z;
+    const y = position.y - surface.axis.y;
+    if (y > 0 && y < surface.height) {
+      const distance = Math.hypot(dx, dz) || 0.001;
+      const wall = surface.radiusAt(Math.atan2(-dz, dx), y) + 0.006;
+      if (distance < wall) {
+        position.x = surface.axis.x + (dx / distance) * wall;
+        position.z = surface.axis.z + (dz / distance) * wall;
+        velocity.x += (dx / distance) * 0.12;
+        velocity.z += (dz / distance) * 0.12;
+        velocity.y *= 0.72;
+        spin.multiplyScalar(0.8);
+      }
+    }
+    position.x = THREE.MathUtils.clamp(position.x, PAN.x0 + 0.02, PAN.x1 - 0.022);
+    position.z = THREE.MathUtils.clamp(position.z, surface.axis.z - PAN.halfDepth + 0.025, surface.axis.z + PAN.halfDepth - 0.025);
+
+    const heights = this.heapFor(surface);
+    if (position.y <= heights[this.cellIndex(surface, position.x, position.z)] + PIECE_THICKNESS) this.land(piece, heights);
+  }
+
+  land(piece, heights) {
+    const { surface, position } = piece;
+    let cell = this.cellIndex(surface, position.x, position.z);
+    for (let i = 0; i < 26; i++) {
+      const row = Math.floor(cell / GRID);
+      const column = cell % GRID;
+      let best = cell;
+      for (const [dr, dc] of [[2, 0], [-2, 0], [0, 2], [0, -2], [2, 2], [-2, 2], [2, -2], [-2, -2]]) {
+        const r = THREE.MathUtils.clamp(row + dr, 2, GRID - 3);
+        const c = THREE.MathUtils.clamp(column + dc, 2, GRID - 3);
+        if (heights[r * GRID + c] < heights[best] - 0.0095 - Math.random() * 0.004) best = r * GRID + c;
+      }
+      if (best === cell) break;
+      cell = best;
+    }
+    const [x, z] = this.cellCentre(surface, cell);
+    const row = Math.floor(cell / GRID);
+    const column = cell % GRID;
+    const at = (dr, dc) => heights[THREE.MathUtils.clamp(row + dr, 0, GRID - 1) * GRID + THREE.MathUtils.clamp(column + dc, 0, GRID - 1)];
+    const slope = new THREE.Vector3(at(0, -2) - at(0, 2), 0.034, at(-2, 0) - at(2, 0)).normalize();
+    slope.x += (Math.random() - 0.5) * 0.5;
+    slope.z += (Math.random() - 0.5) * 0.5;
+    slope.normalize();
+    const flip = Math.random() < 0.45 ? -1 : 1;
+    piece.settling = {
+      position: new THREE.Vector3(x + (Math.random() - 0.5) * 0.008, at(0, 0) + PIECE_THICKNESS * 0.7, z + (Math.random() - 0.5) * 0.008),
+      quaternion: new THREE.Quaternion()
+        .setFromUnitVectors(new THREE.Vector3(0, flip, 0), slope)
+        .multiply(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), Math.random() * Math.PI * 2)),
+      time: 0,
+    };
+    piece.landedAt = cell;
+    this.pile(piece, 1);
+    this.shadeNeighbours(piece);
+  }
+
+  pile({ surface, landedAt, size }, sign) {
+    const heights = this.heapFor(surface);
+    const row = Math.floor(landedAt / GRID);
+    const column = landedAt % GRID;
+    const reach = 3;
+    for (let dr = -reach; dr <= reach; dr++) {
+      for (let dc = -reach; dc <= reach; dc++) {
+        const r = row + dr;
+        const c = column + dc;
+        const fade = 1 - Math.hypot(dr, dc) / (reach + 0.5);
+        if (fade > 0 && r >= 0 && c >= 0 && r < GRID && c < GRID) heights[r * GRID + c] += sign * PIECE_THICKNESS * 1.25 * fade * size;
+      }
+    }
+  }
+
+  shadeNeighbours(fresh) {
+    const target = fresh.settling.position;
+    for (const shape of this.shapes) {
+      for (const piece of shape.pieces) {
+        if (!piece || piece === fresh || !(piece.resting || piece.settling)) continue;
+        const depth = target.y - piece.position.y;
+        const distance = Math.hypot(piece.position.x - target.x, piece.position.z - target.z);
+        if (distance < 0.028 && depth > 0) {
+          piece.openness = Math.max(0.24, (piece.openness ?? 1) - 0.09 * (1 - distance / 0.028));
+          this.paint(shape, piece, piece.openness);
+        }
+      }
+    }
+  }
+
+  settle(shape, piece, dt) {
+    const { settling } = piece;
+    settling.time += dt;
+    const ease = 1 - Math.exp(-26 * dt);
+    piece.position.lerp(settling.position, ease);
+    piece.quaternion.slerp(settling.quaternion, ease);
+    if (settling.time > 0.35) {
+      piece.position.copy(settling.position);
+      piece.quaternion.copy(settling.quaternion);
+      piece.resting = true;
+      const enclosed = piece.position.x < piece.surface.axis.x - 0.05 ? 0.6 : 0.92;
+      piece.openness = Math.min(piece.openness ?? 1, enclosed);
+      this.paint(shape, piece, piece.openness);
+    }
+  }
+}

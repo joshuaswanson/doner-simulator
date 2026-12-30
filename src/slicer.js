@@ -1,0 +1,185 @@
+import * as THREE from 'three';
+import { BLADE_RADIUS } from './meat.js';
+
+const REACH = 1.75;
+const DOCK_POSITION = new THREE.Vector3(0.36, 0.905, -2.06);
+const HANG_HEIGHT = 0.315;
+const CARRIED = new THREE.Vector3(0.20, -0.15, -0.42);
+const FLAKE_VOLUME = 1.4;
+const MOST_FLAKES_PER_SECOND = 16;
+
+function pickBox(size, centre) {
+  const box = new THREE.Mesh(new THREE.BoxGeometry(...size));
+  box.position.copy(centre);
+  box.updateMatrixWorld();
+  return box;
+}
+
+/** The electric döner knife: hangs on its holder, gets picked up, carried, and pressed against the meat. */
+export class Slicer {
+  constructor({ scene, camera, model, surfaces, flakes, ambience, environment }) {
+    Object.assign(this, { scene, camera, surfaces, flakes, ambience });
+    this.tool = model.getObjectByName('slicer');
+    this.dock = model.getObjectByName('dock');
+    this.dock.position.copy(DOCK_POSITION);
+    this.dock.rotation.y = Math.PI / 2;
+    this.materials = [];
+    model.traverse((node) => {
+      if (!node.isMesh) return;
+      node.frustumCulled = false;
+      node.material = node.material.clone();
+      node.material.envMap = environment;
+      const inTool = this.tool.getObjectById(node.id) !== undefined;
+      node.material.envMapIntensity = inTool ? 0.9 : 0.5;
+      if (!inTool) Object.assign(node.material, { metalness: 0.3, roughness: 0.75 }).color.multiplyScalar(0.35);
+      this.materials.push({ material: node.material, inTool });
+    });
+    scene.add(this.dock, this.tool);
+    this.rest = {
+      position: DOCK_POSITION.clone().add(new THREE.Vector3(0, HANG_HEIGHT, 0)),
+      quaternion: new THREE.Quaternion().setFromEuler(new THREE.Euler(0, Math.PI / 2, 0)),
+    };
+    this.tool.position.copy(this.rest.position);
+    this.tool.quaternion.copy(this.rest.quaternion);
+    this.target = pickBox([0.24, 0.42, 0.24], DOCK_POSITION.clone().add(new THREE.Vector3(0, 0.2, 0)));
+    this.addShadow();
+
+    this.held = false;
+    this.pressing = false;
+    this.aim = new THREE.Vector2();
+    this.caster = new THREE.Raycaster();
+    this.volume = 0;
+    this.allowance = 0;
+    this.goal = { position: new THREE.Vector3(), quaternion: new THREE.Quaternion() };
+    this.basis = new THREE.Matrix4();
+    this.glow = 0;
+  }
+
+  addShadow() {
+    const canvas = document.createElement('canvas');
+    canvas.width = canvas.height = 64;
+    const context = canvas.getContext('2d');
+    const gradient = context.createRadialGradient(32, 32, 4, 32, 32, 32);
+    gradient.addColorStop(0, 'rgba(0,0,0,0.75)');
+    gradient.addColorStop(0.55, 'rgba(0,0,0,0.42)');
+    gradient.addColorStop(1, 'rgba(0,0,0,0)');
+    context.fillStyle = gradient;
+    context.fillRect(0, 0, 64, 64);
+    const shadow = new THREE.Mesh(
+      new THREE.PlaneGeometry(0.17, 0.24).rotateX(-Math.PI / 2),
+      new THREE.MeshBasicMaterial({ map: new THREE.CanvasTexture(canvas), transparent: true, depthWrite: false }),
+    );
+    shadow.position.copy(DOCK_POSITION).add(new THREE.Vector3(0, 0.0015, 0));
+    this.scene.add(shadow);
+  }
+
+  castFrom(pointer) {
+    this.camera.updateMatrixWorld();
+    this.caster.setFromCamera(pointer, this.camera);
+    return this.caster.ray;
+  }
+
+  /** What a press at this screen position would act on: 'tool', 'dock', 'meat' or null. */
+  under(pointer) {
+    const ray = this.castFrom(pointer);
+    const holder = this.caster.intersectObject(this.target)[0];
+    const meat = this.meatOn(ray);
+    if (holder && holder.distance < REACH && !(meat && meat.distance < holder.distance)) return this.held ? 'dock' : 'tool';
+    return this.held && meat ? 'meat' : null;
+  }
+
+  meatOn(ray) {
+    let nearest = null;
+    for (const surface of this.surfaces) {
+      const hit = surface.intersect(ray, REACH);
+      if (hit && (!nearest || hit.distance < nearest.distance)) nearest = { ...hit, surface };
+    }
+    return nearest;
+  }
+
+  toggle() {
+    this.held = !this.held;
+    this.pressing = false;
+    this.ambience.clack();
+  }
+
+  press(pointer) {
+    this.aim.copy(pointer);
+    this.pressing = this.held;
+  }
+
+  release() {
+    this.pressing = false;
+    this.surfaces.forEach((surface) => surface.release());
+  }
+
+  update(dt, time, hovered) {
+    this.surfaces.forEach((surface) => (surface.uniforms.cutTime.value = time));
+    const contact = this.pressing ? this.meatOn(this.castFrom(this.aim)) : null;
+    let cutting = 0;
+    if (contact) {
+      this.lay(contact, time);
+      const near = this.tool.position.distanceTo(this.goal.position) < 0.035;
+      if (near) cutting = this.cut(contact, dt, time);
+    } else if (this.held) {
+      this.carry(time);
+    } else {
+      this.goal.position.copy(this.rest.position);
+      this.goal.quaternion.copy(this.rest.quaternion);
+    }
+    const ease = 1 - Math.exp(-(contact ? 17 : this.held ? 15 : 9) * dt);
+    this.tool.position.lerp(this.goal.position, ease);
+    this.tool.quaternion.slerp(this.goal.quaternion, ease);
+    if (this.pressing) this.tool.position.addScaledVector(new THREE.Vector3(Math.sin(time * 190), Math.sin(time * 233), Math.sin(time * 271)), cutting ? 0.00035 : 0.00015);
+    this.ambience.motor(this.pressing, cutting);
+    this.flakes.update(dt);
+
+    const inviting = hovered === 'tool' || hovered === 'dock';
+    this.glow = THREE.MathUtils.lerp(this.glow, inviting ? 1 : 0, 1 - Math.exp(-10 * dt));
+    for (const { material, inTool } of this.materials) {
+      material.emissive.set(0xffc27a);
+      material.emissiveIntensity = inTool === !this.held ? this.glow * 0.16 : 0;
+    }
+  }
+
+  carry(time) {
+    const { camera, goal } = this;
+    goal.position.copy(CARRIED);
+    goal.position.x *= Math.min(1, camera.aspect * 0.85);
+    goal.position.y += Math.sin(time * 1.4) * 0.002;
+    goal.position.applyMatrix4(camera.matrixWorld);
+    goal.quaternion.setFromEuler(new THREE.Euler(-0.32, 0.5, 0.30)).premultiply(camera.quaternion);
+  }
+
+  lay({ surface, angle, y }, time) {
+    const height = THREE.MathUtils.clamp(y, BLADE_RADIUS * 0.6, surface.height - BLADE_RADIUS * 0.5);
+    const { radius, slope } = surface.contact(angle, height, time);
+    const outward = new THREE.Vector3(Math.cos(angle), 0, -Math.sin(angle));
+    const normal = outward.clone().addScaledVector(new THREE.Vector3(0, 1, 0), -slope).normalize();
+    this.goal.position.copy(surface.axis).addScaledVector(outward, radius + 0.001);
+    this.goal.position.y += height;
+    const right = new THREE.Vector3().setFromMatrixColumn(this.camera.matrixWorld, 0);
+    const handle = new THREE.Vector3(0, -1, 0).addScaledVector(right, 0.75);
+    handle.addScaledVector(normal, -handle.dot(normal)).normalize();
+    const up = handle.negate();
+    const side = new THREE.Vector3().crossVectors(up, normal);
+    this.goal.quaternion.setFromRotationMatrix(this.basis.makeBasis(side, up, normal));
+    this.contactFrame = { outward, normal, up, height };
+  }
+
+  cut({ surface, angle }, dt, time) {
+    const { outward, height } = this.contactFrame;
+    const removed = surface.shave(angle, height, time);
+    this.volume = Math.min(this.volume + removed, 40);
+    this.allowance = Math.min(this.allowance + dt * MOST_FLAKES_PER_SECOND, 2);
+    const drag = new THREE.Vector3(outward.z, 0, -outward.x).multiplyScalar(Math.sign(surface.speed));
+    while (this.volume > FLAKE_VOLUME && this.allowance >= 1) {
+      this.volume -= FLAKE_VOLUME * (0.7 + Math.random() * 0.7);
+      this.allowance -= 1;
+      const point = this.goal.position.clone().addScaledVector(drag, (Math.random() - 0.3) * BLADE_RADIUS);
+      point.y -= BLADE_RADIUS * (0.55 + Math.random() * 0.5);
+      this.flakes.spawn(surface, point, outward, drag);
+    }
+    return removed;
+  }
+}

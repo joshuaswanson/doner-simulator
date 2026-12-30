@@ -1,0 +1,434 @@
+import * as THREE from 'three';
+import { DRACOLoader } from 'three/addons/loaders/DRACOLoader.js';
+import { EXRLoader } from 'three/addons/loaders/EXRLoader.js';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
+import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
+import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
+import { Reflector } from 'three/addons/objects/Reflector.js';
+import { TexturePass } from 'three/addons/postprocessing/TexturePass.js';
+import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
+import { Controls } from './controls.js';
+import { Flakes } from './flakes.js';
+import { FootballBroadcast } from './football.js';
+import { glassMaterial, probes, useBakedLight } from './materials.js';
+import { addGrime } from './grime.js';
+import { Fryer } from './fryer.js';
+import { MeatSurface } from './meat.js';
+import { FloorMirror } from './mirror.js';
+import { Player } from './player.js';
+import { PROBE_CUSTOMER, PROBE_STAFF, PROBE_STREET, PROBE_WASHROOM, SPITS } from './room.js';
+import { Slicer } from './slicer.js';
+import { Ambience } from './sound.js';
+import { Washroom } from './washroom.js';
+
+const LETTERING_BRIGHTNESS = 0.32;
+const NIGHT_SKY = new THREE.Color(0.012, 0.016, 0.032);
+const NEVER_IN_FLOOR_MIRROR = /^(veg|yellow_onion|potted_plant|plastic_bottle|bread|crumb|meat|lemon|oil)/;
+
+const HANDHELD = matchMedia('(pointer: coarse)').matches || new URLSearchParams(location.search).has('lite');
+const ASSETS = HANDHELD ? '/assets/lite' : '/assets';
+
+const renderer = new THREE.WebGLRenderer({ antialias: false, powerPreference: 'high-performance' });
+renderer.toneMapping = THREE.AgXToneMapping;
+renderer.toneMappingExposure = 1.3;
+document.body.append(renderer.domElement);
+
+const scene = new THREE.Scene();
+scene.background = NIGHT_SKY;
+const camera = new THREE.PerspectiveCamera(64, 1, 0.04, 120);
+
+const progressBar = document.querySelector('#progress i');
+const manager = new THREE.LoadingManager();
+manager.onProgress = (_, loaded, total) => (progressBar.style.width = `${(loaded / total) * 100}%`);
+
+const exr = new EXRLoader(manager);
+const models = new GLTFLoader(manager).setDRACOLoader(new DRACOLoader().setDecoderPath('/draco/'));
+
+async function loadLight(name) {
+  const texture = await exr.loadAsync(`${ASSETS}/light_${name}.exr`);
+  texture.minFilter = texture.magFilter = THREE.LinearFilter;
+  return texture;
+}
+
+function asGltfLightmap(texture) {
+  texture.channel = 1;
+  texture.repeat.y = -1;
+  texture.offset.y = 1;
+  return texture;
+}
+
+async function loadShop() {
+  const [gltf, shellLight, fixtureLight, streetLight, kalbLight, haehnchenLight, street, slicer, colliders, washroomLight, washroom, shapes] = await Promise.all([
+    models.loadAsync(`${ASSETS}/shop.glb`),
+    loadLight('shell'),
+    loadLight('fix'),
+    loadLight('street'),
+    loadLight('spit_kalb'),
+    loadLight('spit_haehnchen'),
+    models.loadAsync(`${ASSETS}/street.glb`),
+    models.loadAsync('/assets/slicer.glb'),
+    fetch('/assets/colliders.json').then((response) => response.json()),
+    loadLight('wc'),
+    models.loadAsync(`${ASSETS}/wc.glb`),
+    fetch('/assets/liquids.json').then((response) => response.json()),
+  ]);
+  const lightmaps = { shell: asGltfLightmap(shellLight), fix: asGltfLightmap(fixtureLight), street: asGltfLightmap(streetLight), wc: asGltfLightmap(washroomLight) };
+  const spitLights = { spit_kalb: kalbLight, spit_haehnchen: haehnchenLight };
+  return { shop: gltf.scene, street: street.scene, slicer: slicer.scene, washroom: washroom.scene, shapes, lightmaps, spitLights, colliders };
+}
+
+function groupName(mesh) {
+  for (let node = mesh; node; node = node.parent) if (/^(shell|fix|vtx|emit|glass|spit_\w+|street|streetvtx|streetemit|wc|wcvtx|wcemit|wcmirror|door)$/.test(node.name)) return node.name;
+}
+
+function sharpen(material) {
+  for (const map of [material.map, material.normalMap, material.roughnessMap, material.emissiveMap]) {
+    if (map) map.anisotropy = HANDHELD ? 4 : 16;
+  }
+}
+
+function dressShop({ shop, lightmaps, spitLights }) {
+  const dressed = { spits: [], burners: [], unmirrored: [], glass: [], small: [], broadcast: null };
+  const glass = glassMaterial();
+  const meshes = [];
+  shop.traverse((node) => node.isMesh && meshes.push(node));
+
+  for (const mesh of meshes) {
+    const group = groupName(mesh);
+    const material = (mesh.material = mesh.material.clone());
+    material.vertexColors = false;
+    material.side = material.name.startsWith('plastic_crate') ? THREE.DoubleSide : THREE.FrontSide;
+    sharpen(material);
+    if (material.name === 'steel') {
+      material.normalScale.setScalar(0.3);
+      material.roughness = 0.78;
+    }
+    if (material.name === 'walltile') material.normalScale.setScalar(0.45);
+    if (material.name === 'oil') mesh.visible = false;
+    if (NEVER_IN_FLOOR_MIRROR.test(material.name)) dressed.unmirrored.push(mesh);
+    mesh.matrixAutoUpdate = false;
+    mesh.updateMatrix();
+
+    if (group === 'shell' || group === 'fix') {
+      material.lightMap = lightmaps[group];
+      const isFloor = material.name === 'floor';
+      useBakedLight(material, 'shell', { mirrored: isFloor });
+      addGrime(material);
+      if (isFloor) dressed.unmirrored.push(mesh);
+    } else if (group === 'vtx') {
+      litByVertices(mesh);
+      dressed.small.push(mesh);
+      if (material.name.includes('leaves')) {
+        material.side = THREE.DoubleSide;
+        material.transparent = false;
+        material.alphaTest = 0.5;
+      }
+      if (material.emissive.getHex() === 0) {
+        useBakedLight(material, 'vertex');
+        addGrime(material);
+      }
+    } else if (group === 'glass') {
+      dressed.glass.push(mesh);
+      mesh.renderOrder = 1;
+      mesh.material = material.map
+        ? new THREE.MeshBasicMaterial({ map: material.map, transparent: true, depthWrite: false, side: THREE.DoubleSide, color: new THREE.Color().setScalar(LETTERING_BRIGHTNESS) })
+        : glass;
+    } else if (group === 'emit') {
+      if (material.name === 'burner') dressed.burners.push(material);
+      if (material.name === 'tv_screen') {
+        dressed.broadcast = new FootballBroadcast(material.emissiveMap);
+        material.emissiveMap = dressed.broadcast.texture;
+      }
+    } else if (group in SPITS) {
+      const { height, speed } = SPITS[group];
+      const surface = new MeatSurface(mesh, height, spitLights[group]);
+      surface.speed = speed;
+      useBakedLight(material, 'spit', { spit: surface.uniforms });
+      mesh.matrixAutoUpdate = true;
+      mesh.frustumCulled = false;
+      dressed.spits.push({ mesh, speed, surface });
+    }
+  }
+  return dressed;
+}
+
+function litByVertices(mesh) {
+  mesh.geometry.setAttribute('baked', mesh.geometry.getAttribute('color'));
+  mesh.geometry.deleteAttribute('color');
+}
+
+function dressStreet({ street, lightmaps }) {
+  const dressed = { surfaces: [], small: [], lampGlow: null };
+  const meshes = [];
+  street.traverse((node) => node.isMesh && meshes.push(node));
+  for (const mesh of meshes) {
+    const material = (mesh.material = mesh.material.clone());
+    material.vertexColors = false;
+    sharpen(material);
+    mesh.matrixAutoUpdate = false;
+    const group = groupName(mesh);
+    if (group === 'streetemit') {
+      if (material.name === 'lamp_glow') dressed.lampGlow = material;
+      continue;
+    }
+    dressed.surfaces.push(material);
+    if (group === 'street') {
+      material.lightMap = lightmaps.street;
+      useBakedLight(material, 'shell', { setting: 'street' });
+    } else {
+      litByVertices(mesh);
+      useBakedLight(material, 'vertex', { setting: 'street' });
+      dressed.small.push(mesh);
+    }
+  }
+  return dressed;
+}
+
+function dressWashroom({ washroom, lightmaps, shop }) {
+  const dressed = { surfaces: [], fixtures: [], mirror: null };
+  const shared = new Map();
+  shop.traverse((node) => node.isMesh && shared.set(node.material.name, node.material));
+  const meshes = [];
+  washroom.traverse((node) => node.isMesh && meshes.push(node));
+  for (const mesh of meshes) {
+    const group = groupName(mesh);
+    const material = (mesh.material = mesh.material.clone());
+    material.vertexColors = false;
+    const twin = shared.get({ wc_tile: 'walltile', wc_floor: 'floor', wc_plaster: 'plaster' }[material.name] ?? material.name);
+    if (twin) for (const map of ['map', 'normalMap', 'roughnessMap', 'metalnessMap']) if (material[map] && twin[map]) material[map] = twin[map];
+    sharpen(material);
+    if (material.name === 'wc_tile') material.normalScale.setScalar(0.45);
+    if (group === 'wcmirror') {
+      dressed.mirror = mesh;
+    } else if (group === 'wc') {
+      material.lightMap = lightmaps.wc;
+      useBakedLight(material, 'shell', { setting: 'washroom' });
+      addGrime(material);
+      dressed.surfaces.push(material);
+    } else if (group === 'wcvtx' || group === 'door') {
+      litByVertices(mesh);
+      useBakedLight(material, 'vertex', { setting: group === 'door' ? 'shop' : 'washroom' });
+      addGrime(material, { moving: group === 'door' });
+      if (material.name === 'paper') material.side = THREE.DoubleSide;
+      if (group === 'wcvtx') {
+        dressed.surfaces.push(material);
+        dressed.fixtures.push(mesh);
+      }
+    }
+  }
+  return dressed;
+}
+
+const mirrorGlass = {
+  name: 'MirrorGlass',
+  uniforms: { color: { value: null }, tDiffuse: { value: null }, textureMatrix: { value: null } },
+  vertexShader: `uniform mat4 textureMatrix; varying vec4 vMirror; varying vec2 vUv;
+    void main() { vUv = uv; vMirror = textureMatrix * vec4( position, 1.0 ); gl_Position = projectionMatrix * modelViewMatrix * vec4( position, 1.0 ); }`,
+  fragmentShader: `uniform vec3 color; uniform sampler2D tDiffuse; varying vec4 vMirror; varying vec2 vUv;
+    float hash( vec2 p ) { return fract( sin( dot( p, vec2( 127.1, 311.7 ) ) ) * 43758.5453 ); }
+    float cloud( vec2 p ) { vec2 c = floor( p ), f = fract( p ); f = f * f * ( 3.0 - 2.0 * f );
+      return mix( mix( hash( c ), hash( c + vec2( 1, 0 ) ), f.x ), mix( hash( c + vec2( 0, 1 ) ), hash( c + vec2( 1, 1 ) ), f.x ), f.y ); }
+    void main() {
+      vec3 seen = texture2DProj( tDiffuse, vMirror ).rgb * color;
+      float film = smoothstep( 0.45, 0.85, cloud( vUv * 6.0 ) * 0.6 + cloud( vUv * 17.0 ) * 0.4 ) * 0.10;
+      vec2 cell = floor( vUv * vec2( 26.0, 34.0 ) );
+      float drop = step( 0.90, hash( cell ) ) * ( 1.0 - smoothstep( 0.10, 0.16, length( fract( vUv * vec2( 26.0, 34.0 ) ) - 0.3 - 0.4 * hash( cell + 3.0 ) ) ) ) * ( 1.0 - vUv.y ) * 0.35;
+      gl_FragColor = vec4( mix( seen, vec3( 0.42, 0.40, 0.36 ), film + drop ), 1.0 );
+    }`,
+};
+
+function hangMirror(mesh) {
+  const bounds = new THREE.Box3().setFromObject(mesh);
+  const size = bounds.getSize(new THREE.Vector3());
+  const side = HANDHELD ? 512 : 1024;
+  const glass = new Reflector(new THREE.PlaneGeometry(size.z, size.y), { textureWidth: Math.round((side * size.z) / size.y), textureHeight: side, color: 0xf0f4f2, shader: mirrorGlass, multisample: 4 });
+  bounds.getCenter(glass.position);
+  glass.rotation.y = -Math.PI / 2;
+  mesh.parent.add(glass);
+  mesh.visible = false;
+  return glass;
+}
+
+function captureProbes(hidden, streetSurfaces, washroomSurfaces) {
+  const prefilter = new THREE.PMREMGenerator(renderer);
+  const cubes = [PROBE_CUSTOMER, PROBE_STAFF, PROBE_STREET, PROBE_WASHROOM].map((position) => {
+    const target = new THREE.WebGLCubeRenderTarget(HANDHELD ? 512 : 1024, { type: THREE.HalfFloatType, generateMipmaps: true, minFilter: THREE.LinearMipmapLinearFilter });
+    const cube = new THREE.CubeCamera(0.05, 100, target);
+    cube.position.copy(position);
+    scene.add(cube);
+    return { cube, target };
+  });
+  hidden.forEach((mesh) => (mesh.visible = false));
+  const toneMapping = renderer.toneMapping;
+  renderer.toneMapping = THREE.NoToneMapping;
+  const bounces = 3;
+  for (let bounce = 0; bounce < bounces; bounce++) {
+    cubes.forEach(({ cube }) => cube.update(renderer, scene));
+    const [customer, staff, outside, washroom] = cubes.map(({ target }) => prefilter.fromCubemap(target.texture).texture);
+    scene.environment = customer;
+    probes.staffMap.value = staff;
+    probes.streetMap.value = outside;
+    probes.washroomMap.value = washroom;
+    streetSurfaces.forEach((material) => (material.envMap = outside));
+    washroomSurfaces.forEach((material) => (material.envMap = washroom));
+  }
+  renderer.toneMapping = toneMapping;
+  hidden.forEach((mesh) => (mesh.visible = true));
+  probes.customerSharp.value = cubes[0].target.texture;
+  probes.staffSharp.value = cubes[1].target.texture;
+  probes.washroomSharp.value = cubes[3].target.texture;
+  cubes.forEach(({ cube }) => scene.remove(cube));
+}
+
+const gradeShader = {
+  uniforms: { tDiffuse: { value: null }, time: { value: 0 } },
+  vertexShader: 'varying vec2 vUv; void main() { vUv = uv; gl_Position = vec4( position.xy, 0.0, 1.0 ); }',
+  fragmentShader: /* glsl */ `
+    uniform sampler2D tDiffuse;
+    uniform float time;
+    varying vec2 vUv;
+    void main() {
+      vec2 centered = vUv - 0.5;
+      float edge = dot( centered, centered );
+      vec2 fringe = centered * edge * 0.0035;
+      vec3 color = vec3( texture2D( tDiffuse, vUv + fringe ).r, texture2D( tDiffuse, vUv ).g, texture2D( tDiffuse, vUv - fringe ).b );
+      float luma = dot( color, vec3( 0.2126, 0.7152, 0.0722 ) );
+      color = mix( vec3( luma ), color, 1.22 );
+      color = mix( color, color * color * ( 3.0 - 2.0 * color ), 0.32 );
+      color *= 1.0 - edge * 0.42;
+      float grain = fract( sin( dot( gl_FragCoord.xy + fract( time ) * 91.7, vec2( 12.9898, 78.233 ) ) ) * 43758.5453 ) - 0.5;
+      color += grain * 0.005 * ( 1.0 - luma * 0.6 );
+      gl_FragColor = vec4( color, 1.0 );
+    }`,
+};
+
+const view = new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType, samples: 4 });
+const composer = new EffectComposer(renderer, new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType }));
+const bloom = new UnrealBloomPass(new THREE.Vector2(1, 1), 0.022, 0.6, 1.6);
+const grade = new ShaderPass(gradeShader);
+composer.addPass(new TexturePass(view.texture));
+composer.addPass(bloom);
+composer.addPass(new OutputPass());
+composer.addPass(grade);
+
+const mirror = new FloorMirror();
+
+const SHARPEST = Math.min(devicePixelRatio, 1.5);
+const COARSEST = Math.min(devicePixelRatio, 0.9);
+let ratio = SHARPEST;
+
+function resize() {
+  camera.aspect = innerWidth / innerHeight;
+  camera.fov = camera.aspect < 1 ? 78 : 64;
+  camera.updateProjectionMatrix();
+  for (const target of [renderer, composer]) {
+    target.setPixelRatio(ratio);
+    target.setSize(innerWidth, innerHeight);
+  }
+  view.setSize(Math.round(innerWidth * ratio), Math.round(innerHeight * ratio));
+  bloom.setSize((innerWidth * ratio) / 2, (innerHeight * ratio) / 2);
+  mirror.resize(innerWidth * ratio, innerHeight * ratio);
+}
+
+const pacing = { frames: 0, since: 0, calm: 0, ceiling: SHARPEST };
+
+function adaptResolution(now) {
+  pacing.frames++;
+  const elapsed = now - pacing.since;
+  if (elapsed < 1500) return;
+  const fps = (pacing.frames * 1000) / elapsed;
+  pacing.frames = 0;
+  pacing.since = now;
+  if (elapsed > 3000 || now < 6000) return;
+  const struggling = fps < 48;
+  pacing.calm = struggling ? 0 : pacing.calm + 1;
+  if (struggling) pacing.ceiling = Math.max(COARSEST, ratio - 0.1);
+  const wanted = struggling || (pacing.calm >= 3 && ratio < pacing.ceiling) ? THREE.MathUtils.clamp(ratio + (struggling ? -0.15 : 0.1), COARSEST, pacing.ceiling) : ratio;
+  if (wanted !== ratio) {
+    ratio = wanted;
+    pacing.calm = 0;
+    resize();
+  }
+}
+addEventListener('resize', resize);
+resize();
+
+const assets = await loadShop();
+scene.add(assets.shop);
+assets.shop.updateMatrixWorld(true);
+const dressed = dressShop(assets);
+scene.add(assets.street);
+assets.street.updateMatrixWorld(true);
+const street = dressStreet(assets);
+dressed.unmirrored.push(...street.small);
+scene.add(assets.washroom);
+assets.washroom.updateMatrixWorld(true);
+const washroomParts = dressWashroom(assets);
+captureProbes([...dressed.glass, ...dressed.spits.map(({ mesh }) => mesh)], street.surfaces, washroomParts.surfaces);
+dressed.unmirrored.push(hangMirror(washroomParts.mirror));
+
+const ambience = new Ambience();
+for (const gesture of ['pointerdown', 'keydown']) addEventListener(gesture, () => ambience.start(), { once: true });
+const player = new Player(camera, assets.colliders, (running) => ambience.step(running));
+
+const surfaces = dressed.spits.map(({ surface }) => surface);
+const slicer = new Slicer({
+  scene,
+  camera,
+  surfaces,
+  ambience,
+  model: assets.slicer,
+  flakes: new Flakes(scene, dressed.spits[0].mesh.material),
+  environment: probes.staffMap.value,
+});
+const washroom = new Washroom({ scene, model: assets.washroom, shapes: assets.shapes, ambience, player, fixtures: washroomParts.fixtures });
+const fryer = new Fryer(assets.shop, dressed.small);
+const controls = new Controls({
+  washroom,
+  element: renderer.domElement,
+  player,
+  slicer,
+  pad: document.querySelector('#pad'),
+  reticle: document.querySelector('#reticle'),
+});
+
+const burnerGlow = dressed.burners.map((material) => material.emissiveIntensity);
+const lampGlow = street.lampGlow?.emissiveIntensity;
+
+function flicker(time) {
+  const unsettled = Math.sin(time * 0.37) > 0.82;
+  return unsettled && Math.sin(time * 41) * Math.sin(time * 17.3) > 0.1 ? 0.35 : 1;
+}
+
+const timer = new THREE.Timer();
+
+function frame(now) {
+  adaptResolution(now);
+  timer.update(now);
+  const dt = Math.min(timer.getDelta(), 0.1);
+  const time = timer.getElapsed();
+  player.update(dt);
+  ambience.follow(camera);
+  for (const { mesh, speed } of dressed.spits) mesh.rotation.y += speed * dt;
+  slicer.update(dt, time, controls.update());
+  washroom.update(dt, time);
+  fryer.update(dt, time, camera);
+  const shopVisible = !(washroom.inside && washroom.shut);
+  assets.shop.visible = assets.street.visible = shopVisible;
+  dressed.burners.forEach((material, i) => (material.emissiveIntensity = burnerGlow[i] * (1 + 0.025 * Math.sin(time * 7.3) * Math.sin(time * 3.1))));
+  if (street.lampGlow) street.lampGlow.emissiveIntensity = lampGlow * flicker(time);
+  dressed.broadcast?.update(time);
+  grade.uniforms.time.value = time;
+  if (!washroom.inside) mirror.render(renderer, scene, camera, dressed.unmirrored);
+  renderer.setRenderTarget(view);
+  renderer.render(scene, camera);
+  renderer.setRenderTarget(null);
+  composer.render();
+}
+
+if (import.meta.env.DEV) window.shop = { renderer, scene, camera, player, bloom, frame, dressed, slicer, controls, washroom, fryer };
+
+renderer.setAnimationLoop(frame);
+renderer.domElement.classList.add('ready');
+document.querySelector('#progress').style.opacity = 0;
