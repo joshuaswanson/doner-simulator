@@ -1,0 +1,9 @@
+node_modules
+dist
+pipeline/source
+.claude
+.DS_Store
+__pycache__
+public/assets/**/*.glb
+public/assets/**/*.exr
+public/assets/**/*.bin
