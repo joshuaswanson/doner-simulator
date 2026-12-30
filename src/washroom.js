@@ -1,11 +1,14 @@
 import * as THREE from 'three';
 import { Faucet } from './faucet.js';
-import { Liquid, lightNear } from './liquid.js';
+import { SwingDoor } from './door.js';
+import { lightNear } from './liquid.js';
 import { probes, washroomConstants } from './materials.js';
+import { Soap } from './soap.js';
+import { Water } from './water.js';
 
-const OPEN_ANGLE = 1.6;
 const FLUSH_SECONDS = 8.5;
-const CLEAR_WATER = { bend: 1.333, absorb: new THREE.Vector3(0.55, 0.36, 0.42), body: new THREE.Vector3(0.66, 0.67, 0.64), cloudy: 0.35 };
+const ABSORB = new THREE.Vector3(1.7, 0.42, 0.34);
+const BUTTON_TRAVEL = 0.0048;
 const PAST_DOORWAY = -7.42;
 
 const smooth = THREE.MathUtils.smoothstep;
@@ -100,8 +103,9 @@ class Flush {
     this.elapsed = Infinity;
   }
 
-  start() {
+  start(amount = 1) {
     if (this.elapsed < FLUSH_SECONDS - 2) return;
+    this.amount = amount;
     this.elapsed = 0;
     this.ambience.flush(this.position);
   }
@@ -112,37 +116,47 @@ class Flush {
     const t = this.elapsed;
     const { uniforms, mesh } = this.liquid;
     const flow = pulse(t, 0.05, 0.35, 2.9, 4.3) + 0.35 * pulse(t, 3.6, 4.4, 6.0, 7.6);
-    const height = this.drop * (0.30 * pulse(t, 0.1, 0.9, 1.1, 1.8) - pulse(t, 1.1, 2.7, 3.7, 6.9));
+    const height = this.drop * this.amount * (0.30 * pulse(t, 0.1, 0.9, 1.1, 1.8) - pulse(t, 1.1, 2.7, 3.7, 6.9));
     mesh.position.y = this.level + height;
     uniforms.origin.value.y = this.originLift === undefined ? mesh.position.y : this.originLift;
-    uniforms.swirl.value = pulse(t, 0.4, 1.5, 3.0, 4.6);
-    uniforms.foam.value = 0.85 * pulse(t, 0.15, 0.6, 2.7, 4.8);
+    uniforms.swirl.value = this.amount * pulse(t, 0.4, 1.5, 3.0, 4.6);
+    uniforms.foam.value = this.amount * pulse(t, 0.15, 0.6, 2.7, 4.2);
     if (this.sheet) {
       this.sheet.material.uniforms.flow.value = Math.min(flow, 1);
       this.sheet.visible = flow > 0.002;
     }
-    if (flow > 0.05) for (let i = 0; i < 2; i++) this.liquid.pokeAnywhere(0.00022 * flow, 0.06);
+    if (flow > 0.05) for (let i = 0; i < 2; i++) this.liquid.pokeAnywhere(0.0016 * flow * (Math.random() - 0.4), 0.10);
   }
 }
 
 /** The WC behind the shop: a door on a hinge, two flushing fixtures and their water. */
 export class Washroom {
-  constructor({ scene, model, shapes, ambience, player, fixtures }) {
-    Object.assign(this, { scene, model, ambience, player });
-    this.angle = 0;
-    this.speed = 0;
-    this.open = false;
-    this.hangDoor(shapes.door);
+  constructor({ scene, model, shapes, ambience, player, fixtures, renderer }) {
+    Object.assign(this, { scene, model, ambience, player, renderer });
+    const { hinge, width } = shapes.door;
+    this.door = new SwingDoor({
+      scene, player, leaves: [model.getObjectByName('door')], hinge: [hinge[0], -hinge[1]], closed: new THREE.Vector3(1, 0, 0), turn: 1, width,
+      sounds: { move: (at, open) => ambience.door(at, open), shut: (at) => ambience.latch(at) },
+    });
     this.fillToilet(shapes.toilet, fixtures);
     this.fillUrinal(shapes.urinal, fixtures);
-    this.faucet = new Faucet(shapes.sink, model, fixtures, ambience);
+    this.faucet = new Faucet(shapes.sink, model, fixtures, ambience, renderer);
+    this.soap = new Soap(shapes.sink, model, this.faucet, ambience);
+    this.buttons = ['big', 'small'].map((name) => {
+      const node = model.getObjectByName(`wcflush${name}`);
+      node.traverse((part) => (part.matrixAutoUpdate = true));
+      return { node, since: Infinity };
+    });
+    const plate = -(shapes.toilet.wall - 0.02);
     const solid = { act: null };
     this.targets = [
-      { box: this.doorBox, act: () => this.toggleDoor(), reach: 2.0 },
+      { box: this.door.box, act: () => this.door.toggle(), reach: 2.0, swings: true },
       { box: pickBox([2.75, 2.5, 0.1], [0.375, 1.25, -7.455]), ...solid },
       { box: pickBox([3.1, 2.5, 0.1], [4.05, 1.25, -7.455]), ...solid },
-      { box: pickBox([0.27, 0.19, 0.05], [shapes.toilet.x, 1.012, -(shapes.toilet.wall - 0.02)]), act: () => this.toiletFlush.start(), reach: 2.0 },
-      { box: pickBox([0.38, 0.40, 0.54], [shapes.toilet.x, 0.22, -(shapes.toilet.wall - 0.27)]), act: () => this.toiletFlush.start(), reach: 2.0 },
+      { box: pickBox([0.155, 0.19, 0.05], [shapes.toilet.x - 0.046, 1.012, plate]), act: () => this.flushToilet(0), reach: 2.0 },
+      { box: pickBox([0.110, 0.19, 0.05], [shapes.toilet.x + 0.0865, 1.012, plate]), act: () => this.flushToilet(1), reach: 2.0 },
+      { box: this.soap.box, act: () => this.soap.push(), reach: 1.8 },
+      { box: pickBox([0.38, 0.40, 0.54], [shapes.toilet.x, 0.22, -(shapes.toilet.wall - 0.27)]), act: () => this.flushToilet(0), reach: 2.0 },
       { box: pickBox([0.34, 0.92, 0.36], [shapes.urinal.x + 0.01, 1.0, -shapes.urinal.y]), act: () => this.urinalFlush.start(), reach: 1.8 },
       { box: pickBox([0.36, 0.30, 0.46], [2.82, 0.88, -shapes.sink.y]), act: () => this.faucet.toggle(), reach: 1.8 },
     ];
@@ -150,34 +164,21 @@ export class Washroom {
     this.nextDrip = 2;
   }
 
-  hangDoor({ hinge, width }) {
-    this.hinge = new THREE.Group();
-    this.hinge.position.set(hinge[0], 0, -hinge[1]);
-    const leaf = this.model.getObjectByName('door');
-    leaf.position.set(-hinge[0], 0, hinge[1]);
-    leaf.traverse((node) => {
-      node.matrixAutoUpdate = true;
-    });
-    this.hinge.add(leaf);
-    this.scene.add(this.hinge);
-    this.doorBox = new THREE.Mesh(new THREE.BoxGeometry(width, 2, 0.06));
-    this.doorBox.position.set(width / 2, 1, 0.022);
-    this.doorBox.visible = false;
-    this.hinge.add(this.doorBox);
-    this.width = width;
-    this.player.barriers.push(this.barrier = { x: hinge[0], z: -hinge[1] + 0.022, dx: 1, dz: 0, length: width, thickness: 0.03 });
+  flushToilet(button) {
+    this.buttons[button].since = 0;
+    this.ambience.button(this.buttons[button].node.getWorldPosition(new THREE.Vector3()).set(2.42, 1.0, -9.41));
+    this.toiletFlush.start(button ? 0.6 : 1);
   }
 
   fillToilet(shape, fixtures) {
     const position = new THREE.Vector3(shape.x, shape.level, -(shape.wall - 0.283));
     const light = lightNear(fixtures, position, 0.17);
     const sections = shape.sections.map(([halfWidth, halfLength, centre]) => new THREE.Vector3(halfWidth, halfLength, -(shape.wall - centre) - position.z));
-    this.toilet = new Liquid({
-      ...CLEAR_WATER, shape: 'bowl', position, light, round: true, extent: new THREE.Vector2(0.215, 0.29), surroundings: probes.washroomSharp, room: washroomConstants,
-      shapeUniforms: { sections: { value: sections }, span: { value: new THREE.Vector2(shape.low - shape.level, shape.high - shape.level) }, throat: { value: new THREE.Vector2(0.075, 0.24) } },
+    this.toilet = new Water({
+      renderer: this.renderer, position, light, extent: new THREE.Vector2(0.215, 0.29), surroundings: probes.washroomSharp, room: washroomConstants, absorb: ABSORB,
+      sections, span: new THREE.Vector2(shape.low - shape.level, shape.high - shape.level), throat: new THREE.Vector2(0.075, 0.42),
     });
-    this.toilet.uniforms.frying.value.w = -0.03;
-    this.toilet.uniforms.simmer.value = 0.35;
+    this.toilet.uniforms.centre.value = sections[1].z;
     const sheet = new THREE.Mesh(sheetGeometry(shape), new THREE.ShaderMaterial({
       ...sheetShader, transparent: true, depthWrite: false, side: THREE.DoubleSide,
       uniforms: { time: this.toilet.uniforms.time, flow: { value: 0 }, light: { value: light }, surroundings: probes.washroomSharp },
@@ -191,10 +192,9 @@ export class Washroom {
   fillUrinal(shape, fixtures) {
     const position = new THREE.Vector3(shape.x, shape.level, -shape.y);
     const profile = [0.010, 0.022, 0.036, 0.050, 0.062, 0.074, 0.086, 0.098];
-    this.urinal = new Liquid({
-      ...CLEAR_WATER, absorb: new THREE.Vector3(1.0, 2.0, 9), shape: 'bowl', position, light: lightNear(fixtures, position, 0.14), round: true, extent: new THREE.Vector2(0.20, 0.20),
-      surroundings: probes.washroomSharp, room: washroomConstants,
-      shapeUniforms: { sections: { value: profile.map((r) => new THREE.Vector3(r, r, 0)) }, span: { value: new THREE.Vector2(-0.020, 0.010) }, throat: { value: new THREE.Vector2(0.006, 0.62) } },
+    this.urinal = new Water({
+      renderer: this.renderer, position, light: lightNear(fixtures, position, 0.14), extent: new THREE.Vector2(0.20, 0.20), surroundings: probes.washroomSharp, room: washroomConstants, absorb: new THREE.Vector3(1.0, 2.0, 7.0),
+      sections: profile.map((r) => new THREE.Vector3(r, r, 0)), span: new THREE.Vector2(-0.020, 0.010), throat: new THREE.Vector2(0.006, 0.8),
     });
     this.model.add(this.urinal.mesh);
     this.urinalFlush = new Flush(this.urinal, null, 0.012, position, this.ambience);
@@ -204,13 +204,8 @@ export class Washroom {
     return this.player.position.y < PAST_DOORWAY;
   }
 
-  get shut() {
-    return !this.open && this.angle < 0.002;
-  }
-
-  toggleDoor() {
-    this.open = !this.open;
-    this.ambience.door(this.hinge.position, this.open);
+  get sealed() {
+    return this.inside && this.door.shut;
   }
 
   under(ray) {
@@ -221,27 +216,22 @@ export class Washroom {
       if (hit && (!nearest || hit.distance < nearest.distance)) nearest = { distance: hit.distance, target };
     }
     if (!nearest) return null;
-    const { act, reach } = nearest.target;
-    return { distance: nearest.distance, act: nearest.distance < reach ? act : null };
+    const { act, reach, swings } = nearest.target;
+    return { distance: nearest.distance, act: nearest.distance < reach ? act : null, swings };
   }
 
-  swing(dt) {
-    const goal = this.open ? OPEN_ANGLE : 0;
-    const before = this.angle;
-    this.speed += ((goal - this.angle) * 22 - this.speed * 8.6) * dt;
-    this.angle = THREE.MathUtils.clamp(this.angle + this.speed * dt, 0, OPEN_ANGLE + 0.04);
-    if (!this.open && this.angle < 0.012 && before > 0) {
-      if (before >= 0.012) this.ambience.latch(this.hinge.position);
-      this.angle = this.speed = 0;
+  pressButtons(dt) {
+    for (const button of this.buttons) {
+      button.since += dt;
+      button.node.position.z = -BUTTON_TRAVEL * pulse(button.since, 0, 0.07, 0.20, 0.42);
     }
-    this.hinge.rotation.y = this.angle;
-    this.barrier.dx = Math.cos(this.angle);
-    this.barrier.dz = -Math.sin(this.angle);
   }
 
   update(dt, time) {
-    this.swing(dt);
-    const visible = this.inside || !this.shut;
+    this.door.update(dt);
+    this.pressButtons(dt);
+    this.soap.update(dt);
+    const visible = this.inside || !this.door.shut;
     this.model.visible = visible;
     this.toiletFlush.update(dt);
     this.urinalFlush.update(dt);
@@ -249,9 +239,10 @@ export class Washroom {
     if (!visible) return;
     if (time > this.nextDrip) {
       this.nextDrip = time + 1.2 + Math.random() * 2.2;
-      this.toilet.poke(new THREE.Vector3(this.toilet.mesh.position.x + 0.02, 0, this.toilet.mesh.position.z - 0.06), 0.00055, 0.035);
-      if (Math.random() < 0.5) this.urinal.pokeAnywhere(0.00010, 0.04);
+      this.toilet.poke(new THREE.Vector3(this.toilet.mesh.position.x + 0.02, 0, this.toilet.mesh.position.z - 0.06), 0.0032, 0.085);
+      if (Math.random() < 0.5) this.urinal.pokeAnywhere(0.0008, 0.08);
     }
+    if (Math.random() < dt * 3) this.toilet.pokeAnywhere(0.0005, 0.09);
     this.toilet.update(dt, time);
     this.urinal.update(dt, time);
   }

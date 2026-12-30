@@ -14,6 +14,10 @@ export const WASHROOM_MIN = new THREE.Vector3(1.2, 0, -9.6);
 export const WASHROOM_MAX = new THREE.Vector3(3.0, 2.5, -7.5);
 export const PROBE_WASHROOM = new THREE.Vector3(2.02, 1.35, -8.45);
 
+export const BACKROOM_MIN = new THREE.Vector3(-3.3, 0, -6.72);
+export const BACKROOM_MAX = new THREE.Vector3(-0.12, 2.6, -3.95);
+export const PROBE_BACKROOM = new THREE.Vector3(-1.5, 1.35, -5.35);
+
 export const SPITS = {
   spit_kalb: { height: 0.72, speed: 0.42 },
   spit_haehnchen: { height: 0.66, speed: -0.36 },

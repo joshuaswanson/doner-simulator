@@ -1,7 +1,8 @@
 import * as THREE from 'three';
 import { volume, volumeLight } from './lightvolume.js';
 import { meatShader } from './meat.js';
-import { PROBE_CUSTOMER, PROBE_STAFF, PROBE_STREET, PROBE_WASHROOM, ROOM_MAX, ROOM_MIN, STREET_MAX, STREET_MIN, WASHROOM_MAX, WASHROOM_MIN } from './room.js';
+import { powderShader, powderUniforms } from './powder.js';
+import { BACKROOM_MAX, BACKROOM_MIN, PROBE_BACKROOM, PROBE_CUSTOMER, PROBE_STAFF, PROBE_STREET, PROBE_WASHROOM, ROOM_MAX, ROOM_MIN, STREET_MAX, STREET_MIN, WASHROOM_MAX, WASHROOM_MIN } from './room.js';
 
 const VERTEX_LIGHT_RANGE = 16;
 
@@ -12,6 +13,8 @@ export const probes = {
   staffSharp: { value: null },
   washroomMap: { value: null },
   washroomSharp: { value: null },
+  backroomMap: { value: null },
+  backroomSharp: { value: null },
   mirror: { value: null },
   mirrorMatrix: { value: new THREE.Matrix4() },
 };
@@ -37,10 +40,18 @@ export const washroomConstants = {
   probeStaff: { value: PROBE_WASHROOM },
 };
 
+const backroomConstants = {
+  roomMin: { value: BACKROOM_MIN },
+  roomMax: { value: BACKROOM_MAX },
+  probeCustomer: { value: PROBE_BACKROOM },
+  probeStaff: { value: PROBE_BACKROOM },
+};
+
 const settings = {
   shop: { constants: shopConstants, probe: probes.staffMap },
   street: { constants: streetConstants, probe: probes.streetMap },
   washroom: { constants: washroomConstants, probe: probes.washroomMap },
+  backroom: { constants: backroomConstants, probe: probes.backroomMap },
 };
 
 export const boxProjection = /* glsl */ `
@@ -144,7 +155,7 @@ export function useBakedLight(material, kind, { spit, mirrored = false, setting 
           reflected = polished / 12.0;
           openness = 1.0;` : ''}
           float scatter = 0.5 * smoothstep( 0.12, 0.55, material.roughness ) * metalnessFactor;
-          radiance += mix( reflected * openness, baked * 1.25, scatter );
+          radiance += mix( reflected * openness, baked * 1.25, scatter )${kind === 'spit' ? ' * ( 1.0 + 1.7 * juice )' : ''};
         #endif`);
   };
   material.customProgramCacheKey = () => `${kind}-${mirrored}`;
@@ -159,11 +170,13 @@ export function glassMaterial() {
     blending: THREE.CustomBlending,
     blendSrc: THREE.OneFactor,
     blendDst: THREE.OneMinusSrcAlphaFactor,
-    uniforms: { ...shopConstants, customerSharp: probes.customerSharp, staffSharp: probes.staffSharp },
+    uniforms: { ...shopConstants, ...powderUniforms, customerSharp: probes.customerSharp, staffSharp: probes.staffSharp },
     vertexShader: /* glsl */ `
       varying vec3 vWorld;
       varying vec3 vFacing;
+      varying vec3 vDust;
       void main() {
+        vDust = position;
         vec4 world = modelMatrix * vec4( position, 1.0 );
         vWorld = world.xyz;
         vFacing = mat3( modelMatrix ) * normal;
@@ -172,6 +185,8 @@ export function glassMaterial() {
     fragmentShader: /* glsl */ `
       varying vec3 vWorld;
       varying vec3 vFacing;
+      varying vec3 vDust;
+      ${powderShader}
       uniform samplerCube customerSharp;
       uniform samplerCube staffSharp;
       ${boxProjection}
@@ -196,7 +211,8 @@ export function glassMaterial() {
         vec3 mirrored = mix( textureCube( customerSharp, boxProject( bounce, vWorld, probeCustomer ) ).rgb,
                              textureCube( staffSharp, boxProject( bounce, vWorld, probeStaff ) ).rgb, staffSide( vWorld ) );
         float grease = smoothstep( 0.52, 0.80, smudge( vec2( vWorld.x + vWorld.z, vWorld.y ) * 9.0 ) ) * 0.044;
-        gl_FragColor = vec4( min( mirrored, vec3( 8.0 ) ) * fresnel + grease * vec3( 0.55, 0.5, 0.44 ), fresnel + grease );
+        float dusted = powderAt( vDust );
+        gl_FragColor = mix( vec4( min( mirrored, vec3( 8.0 ) ) * fresnel + grease * vec3( 0.55, 0.5, 0.44 ), fresnel + grease ), vec4( vec3( 0.62, 0.59, 0.53 ), 1.0 ), dusted );
       }`,
   });
 }

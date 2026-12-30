@@ -7,8 +7,8 @@ const CENTRE = new THREE.Vector2();
 
 /** Routes mouse and any number of fingers to looking, walking and whatever is within reach. */
 export class Controls {
-  constructor({ element, player, slicer, kitchen, washroom, pad, reticle }) {
-    Object.assign(this, { element, player, slicer, kitchen, washroom, pad, reticle });
+  constructor({ element, player, slicer, kitchen, extinguisher, places, pad, reticle }) {
+    Object.assign(this, { element, player, slicer, kitchen, extinguisher, places, pad, reticle });
     this.fingers = new Map();
     this.knob = pad.firstElementChild;
     this.hovered = null;
@@ -36,23 +36,26 @@ export class Controls {
   /** The nearest thing at this screen position that can be tapped (act) or held down on (press), or null. */
   under(pointer) {
     const ray = this.slicer.castFrom(pointer).clone();
-    const found = [this.slicer, this.kitchen, this.washroom].flatMap((place) => place.under(ray) ?? []);
+    const everything = [this.slicer, this.kitchen, this.extinguisher, ...this.places].flatMap((place) => place.under(ray) ?? []);
+    const found = this.extinguisher.held ? everything.filter(({ swings, act, hook, spray }) => spray || hook || (swings && act)) : everything;
     const nearest = found.sort((a, b) => a.distance - b.distance)[0];
     return nearest?.act || nearest?.press ? nearest : null;
   }
 
   get working() {
-    return this.slicer.pressing || this.kitchen.cutting;
+    return this.slicer.pressing || this.kitchen.cutting || this.extinguisher.spraying;
   }
 
   aim(pointer) {
     this.slicer.aim.copy(pointer);
     this.kitchen.aim.copy(pointer);
+    this.extinguisher.aim.copy(pointer);
   }
 
   release() {
     this.slicer.release();
     this.kitchen.release();
+    this.extinguisher.release();
   }
 
   mouseDown(event) {
@@ -135,8 +138,8 @@ export class Controls {
     if (this.locked) this.aim(CENTRE);
     this.hovered = this.locked ? this.under(CENTRE) : this.fingers.size ? null : this.under(this.mouse);
     reticle.classList.toggle('shown', this.locked);
-    reticle.classList.toggle('inviting', this.hovered !== null && !this.working);
-    element.classList.toggle('inviting', this.hovered !== null);
+    reticle.classList.toggle('inviting', this.hovered !== null && !this.hovered.spray && !this.working);
+    element.classList.toggle('inviting', this.hovered !== null && !this.hovered.spray);
     return this.hovered;
   }
 }

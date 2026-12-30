@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { BLADE_RADIUS } from './meat.js';
+import { directlyOver } from './pointing.js';
 
 const REACH = 1.75;
 const DOCK_POSITION = new THREE.Vector3(0.36, 0.905, -2.06);
@@ -84,7 +85,7 @@ export class Slicer {
     this.caster.ray.copy(ray);
     const holder = this.caster.intersectObject(this.target)[0];
     const meat = this.meatOn(ray);
-    if (holder && holder.distance < REACH && !(meat && meat.distance < holder.distance)) return { holder: true, distance: holder.distance, act: () => this.toggle() };
+    if (holder && holder.distance < REACH && !(meat && meat.distance < holder.distance)) return { holder: true, over: directlyOver(this.held ? this.dock : this.tool, ray), distance: holder.distance, act: () => this.toggle() };
     return this.held && meat ? { distance: meat.distance, press: (pointer) => this.press(pointer) } : null;
   }
 
@@ -135,7 +136,7 @@ export class Slicer {
     this.ambience.motor(this.pressing, cutting);
     this.flakes.update(dt);
 
-    const inviting = Boolean(hovered?.holder);
+    const inviting = Boolean(hovered?.holder && hovered.over);
     this.glow = THREE.MathUtils.lerp(this.glow, inviting ? 1 : 0, 1 - Math.exp(-10 * dt));
     for (const { material, inTool } of this.materials) {
       material.emissive.set(0xffc27a);

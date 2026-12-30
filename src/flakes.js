@@ -60,7 +60,7 @@ function flakeGeometry(seed) {
 }
 
 function flakeMaterial(meat) {
-  const material = new THREE.MeshStandardMaterial({ map: meat.map, roughness: 0.42, envMapIntensity: 0 });
+  const material = new THREE.MeshStandardMaterial({ map: meat.map, roughness: 0.30, envMapIntensity: 0 });
   material.onBeforeCompile = (shader) => {
     shader.vertexShader = shader.vertexShader
       .replace('#include <common>', '#include <common>\nattribute float crust; attribute vec4 glow; attribute float tone; varying float vCrust; varying vec4 vGlow; varying float vTone; varying vec3 vUpward;')

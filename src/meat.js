@@ -224,7 +224,11 @@ export const meatShader = {
     uniform sampler2D cuts;
     uniform float cutTime;
     varying vec4 vMeat;
-    float rawness = 0.0;`,
+    float rawness = 0.0;
+    float juice = 0.0;
+    float mtHash( vec2 p ) { return fract( sin( dot( p, vec2( 127.1, 311.7 ) ) ) * 43758.5453 ); }
+    float mtGrain( vec2 p ) { vec2 c = floor( p ), f = fract( p ); f = f * f * ( 3.0 - 2.0 * f );
+      return mix( mix( mtHash( c ), mtHash( c + vec2( 1, 0 ) ), f.x ), mix( mtHash( c + vec2( 0, 1 ) ), mtHash( c + vec2( 1, 1 ) ), f.x ), f.y ); }`,
   color: /* glsl */ `
     vec2 meatAt = vec2( atan( - vMeat.z, vMeat.x ) / 6.28318531, vMeat.y / spitHeight );
     vec2 cutHere = textureLod( cuts, meatAt, 0.0 ).rg;
@@ -240,7 +244,13 @@ export const meatShader = {
       vec3 seared = mix( juicy * vec3( 0.50, 0.34, 0.24 ), diffuseColor.rgb, 0.45 );
       diffuseColor.rgb = mix( diffuseColor.rgb, mix( seared, juicy, fresh ), shaved );
       rawness = shaved * fresh;
-    }`,
+    }
+    vec2 skin = vec2( atan( - vMeat.z, vMeat.x ) * 0.16, vMeat.y );
+    float pooled = smoothstep( 0.40, 0.74, mtGrain( skin * vec2( 34.0, 26.0 ) ) * 0.6 + mtGrain( skin * vec2( 90.0, 60.0 ) ) * 0.4 );
+    float running = smoothstep( 0.60, 0.86, mtGrain( vec2( skin.x * 120.0, skin.y * 7.0 + cutTime * 0.045 ) ) );
+    juice = clamp( pooled * 0.75 + running * 0.45 + rawness * 0.35, 0.0, 1.0 );
+    diffuseColor.rgb *= mix( vec3( 1.0 ), vec3( 0.86, 0.79, 0.72 ), juice );`,
   roughness: /* glsl */ `
-    roughnessFactor = mix( roughnessFactor, 0.34, rawness * 0.8 );`,
+    roughnessFactor = mix( roughnessFactor, 0.34, rawness * 0.8 );
+    roughnessFactor = mix( roughnessFactor, 0.15, juice * 0.88 );`,
 };

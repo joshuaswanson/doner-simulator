@@ -38,10 +38,11 @@ export class FloorMirror {
       .multiply(camera.projectionMatrix)
       .multiply(camera.matrixWorldInverse);
 
-    hidden.forEach((object) => (object.visible = false));
+    const seen = hidden.filter((object) => object.visible);
+    seen.forEach((object) => (object.visible = false));
     renderer.setRenderTarget(this.target);
     renderer.render(scene, camera);
     renderer.setRenderTarget(null);
-    hidden.forEach((object) => (object.visible = true));
+    seen.forEach((object) => (object.visible = true));
   }
 }

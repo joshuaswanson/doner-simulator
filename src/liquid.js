@@ -3,7 +3,6 @@ import { boxProjection } from './materials.js';
 
 const CELLS = 64;
 const STEP = 1 / 120;
-const SECTIONS = 8;
 const toHalf = THREE.DataUtils.toHalfFloat;
 
 /** A small wave-equation height field; heights are metres. */
@@ -82,39 +81,6 @@ const vertexShader = /* glsl */ `
   }`;
 
 const shapes = {
-  bowl: /* glsl */ `
-    uniform vec3 sections[ ${SECTIONS} ];
-    uniform vec2 span;
-    uniform vec2 throat;
-    float outside( vec3 p ) {
-      float k = clamp( ( p.y - span.x ) / ( span.y - span.x ), 0.0, 1.0 ) * ${SECTIONS - 1}.0;
-      int low = int( min( k, ${SECTIONS - 2}.0 ) );
-      vec3 s = mix( sections[ low ], sections[ low + 1 ], k - float( low ) );
-      return max( length( vec2( p.x / s.x, ( p.z - s.z ) / s.y ) ) - 1.0, ( span.x - p.y ) * 40.0 );
-    }
-    float travel( vec3 start, vec3 ray ) {
-      float near = 0.0, far = 0.0;
-      for ( int i = 0; i < 22; i ++ ) {
-        far += 0.013;
-        if ( outside( start + ray * far ) > 0.0 ) break;
-        near = far;
-      }
-      for ( int i = 0; i < 6; i ++ ) {
-        float middle = 0.5 * ( near + far );
-        if ( outside( start + ray * middle ) > 0.0 ) far = middle; else near = middle;
-      }
-      return near;
-    }
-    vec3 wall( vec3 hit, vec3 start ) {
-      float depth = smoothstep( span.x - throat.x * 0.25, span.x + throat.x, hit.y );
-      vec3 glaze = mix( vec3( 0.66, 0.57, 0.41 ), vec3( 0.84, 0.81, 0.74 ), smoothstep( 0.2, 0.9, depth ) );
-      float scale = smoothstep( 0.45, 0.85, grain( hit.xz * 60.0 + hit.y * 30.0 ) ) * ( 1.0 - depth ) * 0.4;
-      return glaze * ( 1.0 - scale ) * mix( throat.y, 0.94, depth );
-    }
-    vec2 meniscus( vec3 start ) {
-      vec2 off = start.xz - vec2( 0.0, sections[ 5 ].z );
-      return normalize( off + 1e-5 ) * smoothstep( - 0.075, 0.0, outside( start ) ) * 0.9;
-    }`,
   tank: /* glsl */ `
     uniform vec3 tank;
     float travel( vec3 start, vec3 ray ) {
@@ -149,8 +115,6 @@ const fragment = (shape) => /* glsl */ `
   uniform float cloudy;
   uniform float bend;
   uniform float time;
-  uniform float foam;
-  uniform float swirl;
   uniform float simmer;
   uniform vec4 frying;
   varying vec3 vWorld;
@@ -186,10 +150,6 @@ const fragment = (shape) => /* glsl */ `
     vec2 slope = 0.001 * vec2( ( east - west ) / ( 2.0 * cell.x * extent.x ), - ( north - south ) / ( 2.0 * cell.y * extent.y ) );
     float focus = - ( east + west + north + south - 4.0 * here );
 
-    vec2 around = local.xz - vec2( 0.0, frying.w );
-    float radius = length( around ) + 1e-4;
-    float spiral = sin( atan( around.y, around.x ) * 3.0 + 26.0 * sqrt( radius ) * 2.2 + time * 15.0 );
-    slope += swirl * ( normalize( around ) * ( 0.42 * exp( - radius * 26.0 ) + 0.20 * spiral * exp( - radius * 9.0 ) ) );
     if ( simmer > 0.0 ) {
       vec2 p = local.xz * 34.0;
       float a = grain( p + vec2( time * 0.5, - time * 0.35 ) ), b = grain( p + vec2( 0.35 + time * 0.5, - time * 0.35 ) ), c = grain( p + vec2( time * 0.5, 0.35 - time * 0.35 ) );
@@ -221,11 +181,6 @@ const fragment = (shape) => /* glsl */ `
     vec3 colour = wall( hit, local ) * light * bright * exp( - absorb * path * 1.7 );
     colour += body * light * ( 1.0 - exp( - cloudy * path ) );
 
-    if ( foam > 0.0 ) {
-      vec2 drift = around * mat2( cos( time * 4.0 ), - sin( time * 4.0 ), sin( time * 4.0 ), cos( time * 4.0 ) );
-      float white = grain( drift * 90.0 ) * 0.35 + grain( drift * 230.0 + time * 6.0 ) * 0.35 + grain( drift * 480.0 - time * 9.0 ) * 0.30;
-      colour = mix( colour, vec3( 0.88 ) * light, foam * smoothstep( 0.12, 0.62, white ) );
-    }
     colour = mix( colour, body * light * 1.8 + vec3( 0.20, 0.13, 0.05 ) * light, froth );
     colour += edge * light * vec3( 0.42, 0.28, 0.12 );
 
@@ -238,9 +193,9 @@ const fragment = (shape) => /* glsl */ `
   }`;
 
 export class Liquid {
-  constructor({ shape, position, extent, surroundings, room, light, bend, absorb, body, cloudy, speed = 0.32, damping = 1.6, shapeUniforms, round }) {
+  constructor({ shape, position, extent, surroundings, room, light, bend, absorb, body, cloudy, speed = 0.32, damping = 1.6, shapeUniforms }) {
     this.ripples = new Ripples(extent.x, extent.y, speed, damping);
-    const geometry = round ? new THREE.CircleGeometry(0.5, 72) : new THREE.PlaneGeometry(1, 1, 40, 40);
+    const geometry = new THREE.PlaneGeometry(1, 1, 40, 40);
     geometry.rotateX(-Math.PI / 2).scale(extent.x, 1, extent.y);
     this.uniforms = {
       ...room,
@@ -255,8 +210,6 @@ export class Liquid {
       cloudy: { value: cloudy },
       bend: { value: bend },
       time: { value: 0 },
-      foam: { value: 0 },
-      swirl: { value: 0 },
       simmer: { value: 0 },
       frying: { value: new THREE.Vector4() },
     };

@@ -137,6 +137,36 @@ export class Ambience {
     this.held('saw', position, 'bandpass', 2700, 0.9).setTargetAtTime(pace * 0.34, this.context.currentTime, 0.018);
   }
 
+  spray(position, amount) {
+    if (!this.context || (amount < 0.01 && !this.loops?.spray)) return;
+    const now = this.context.currentTime;
+    this.held('spray', position, 'highpass', 1500, 0.4).setTargetAtTime(amount * 0.42, now, 0.03);
+    this.held('gust', position, 'bandpass', 520, 0.6).setTargetAtTime(amount * 0.75, now, 0.05);
+  }
+
+  tick(position) {
+    if (!this.context) return;
+    this.burst(position, { type: 'bandpass', from: 3400, to: 2600, volume: 0.16, attack: 0.001, hold: 0.002, release: 0.028, Q: 7 });
+  }
+
+  button(position) {
+    if (!this.context) return;
+    this.burst(position, { type: 'bandpass', from: 1500, to: 900, volume: 0.6, attack: 0.002, hold: 0.008, release: 0.06, Q: 3 });
+    this.burst(position, { type: 'lowpass', from: 500, to: 180, volume: 0.6, attack: 0.05, hold: 0.02, release: 0.12 });
+  }
+
+  squirt(position) {
+    if (!this.context) return;
+    this.burst(position, { type: 'bandpass', from: 700, to: 1900, volume: 0.30, attack: 0.05, hold: 0.06, release: 0.12, Q: 3 });
+    this.burst(position, { type: 'lowpass', from: 700, to: 300, volume: 0.35, attack: 0.004, hold: 0.01, release: 0.07 });
+  }
+
+  unseal(position) {
+    if (!this.context) return;
+    this.burst(position, { type: 'bandpass', from: 380, to: 900, volume: 0.5, attack: 0.012, hold: 0.04, release: 0.16, Q: 1.2 });
+    this.burst(position, { type: 'lowpass', from: 300, to: 120, volume: 0.6, attack: 0.004, hold: 0.02, release: 0.12 });
+  }
+
   thud(position) {
     if (!this.context) return;
     this.burst(position, { type: 'lowpass', from: 480, to: 120, volume: 1.0, attack: 0.004, hold: 0.02, release: 0.15 });

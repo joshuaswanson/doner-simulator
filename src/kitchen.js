@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { LOAF, LoafBatch } from './bread.js';
 import { BreadKnife } from './breadknife.js';
 import { Oven, slotCentre } from './oven.js';
+import { directlyOver } from './pointing.js';
 import { Steam } from './steam.js';
 
 const REACH = 1.75;
@@ -16,7 +17,8 @@ const COLUMNS = [
 const SPARE = 8;
 const BOARD = new THREE.Vector3(0.42, 0.9355, -3.70);
 const BIN = new THREE.Vector3(2.795, 0.60, -7.175);
-const HELD = new THREE.Vector3(-0.175, -0.155, -0.40);
+const HELD = new THREE.Vector3(0, -0.175, -0.40);
+const HELD_ASIDE = new THREE.Vector3(-0.175, -0.155, -0.40);
 
 const HELD_TURN = (() => {
   const x = new THREE.Vector3(0.42, 0.80, 0.20).normalize();
@@ -34,8 +36,8 @@ function pickBox(size, centre) {
 
 /** Everything done with bread: taking it from a pile, toasting it in the oven, and slicing it open on the board. */
 export class Kitchen {
-  constructor({ scene, camera, model, ovenParts, ambience, slicer }) {
-    Object.assign(this, { camera, ambience, slicer });
+  constructor({ scene, camera, model, ovenParts, ambience, rightHandBusy }) {
+    Object.assign(this, { camera, ambience, rightHandBusy });
     this.steam = new Steam(scene);
     this.oven = new Oven(scene, ovenParts, ambience, this.steam);
     this.knife = new BreadKnife(scene, camera, model, ambience);
@@ -48,6 +50,7 @@ export class Kitchen {
     }));
     this.columns.forEach((column) => this.stock(column));
     this.hand = null;
+    this.aside = 0;
     this.onBoard = null;
     this.discarded = [];
     this.aim = new THREE.Vector2();
@@ -60,6 +63,7 @@ export class Kitchen {
       loaf: new THREE.Mesh(new THREE.BoxGeometry(0.19, 0.045, 0.19)),
     };
     this.frustum = new THREE.Frustum();
+    this.shape = new THREE.Mesh(new THREE.CylinderGeometry(LOAF.radius * 0.8, LOAF.radius, LOAF.height, 32));
   }
 
   stock(column) {
@@ -166,7 +170,6 @@ export class Kitchen {
 
   knifeTarget() {
     return { knife: true, act: () => {
-      if (!this.knife.held && this.slicer.held) this.slicer.toggle();
       this.knife.toggle();
     } };
   }
@@ -189,7 +192,17 @@ export class Kitchen {
       const target = resolve();
       if (target) nearest = { ...target, distance: hit.distance };
     }
+    if (nearest) nearest.over = this.pointedAt(nearest, ray);
     return nearest;
+  }
+
+  pointedAt({ loaf, knife, door }, ray) {
+    if (loaf) {
+      this.shape.position.copy(loaf.position).y += LOAF.height / 2;
+      return directlyOver(this.shape, ray);
+    }
+    if (knife) return directlyOver(this.knife.mesh, ray);
+    return Boolean(door && this.hit(this.oven.doorBox, ray));
   }
 
   discard() {
@@ -204,9 +217,9 @@ export class Kitchen {
   }
 
   update(dt, time, hovered) {
-    for (const loaf of this.batch.loaves) loaf.inviting = hovered?.loaf === loaf;
-    this.oven.inviting = Boolean(hovered?.door);
-    this.knife.inviting = Boolean(hovered?.knife);
+    for (const loaf of this.batch.loaves) loaf.inviting = hovered?.loaf === loaf && hovered.over;
+    this.oven.inviting = Boolean(hovered?.door && hovered.over);
+    this.knife.inviting = Boolean(hovered?.knife && hovered.over);
     this.oven.update(dt, time);
 
     const loaf = this.cutting && this.onBoard;
@@ -223,7 +236,8 @@ export class Kitchen {
 
     if (this.hand) {
       const { goal } = this.hand;
-      goal.position.copy(HELD);
+      this.aside = THREE.MathUtils.lerp(this.aside, this.rightHandBusy() ? 1 : 0, 1 - Math.exp(-9 * dt));
+      goal.position.lerpVectors(HELD, HELD_ASIDE, this.aside);
       goal.position.x *= Math.min(1, this.camera.aspect * 0.80);
       goal.position.y += Math.sin(time * 1.4 + 1) * 0.002;
       goal.position.applyMatrix4(this.camera.matrixWorld);

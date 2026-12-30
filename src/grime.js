@@ -40,7 +40,16 @@ const WASHROOM_FLOOR = /* glsl */ `
        + foot * 0.25 * blotch( at * 9.0 ) + splash * 0.45 * ( 0.4 + blotch( at * 8.0 ) ) + drops( at * 7.0, 0.90 ) * 0.35;
   dirtTint = vec3( 0.42, 0.33, 0.20 );`;
 
+const BACKROOM_FLOOR = /* glsl */ `
+  vec2 at = vec2( vWorld.x, - vWorld.z );
+  float toEdge = min( min( at.x + 3.30, - 0.12 - at.x ), min( at.y - 3.95, 6.72 - at.y ) );
+  float worn = exp( - pow( length( ( at - vec2( - 1.4, 5.5 ) ) * vec2( 0.7, 1.4 ) ), 2.0 ) * 1.6 );
+  dirt = exp( - max( toEdge, 0.0 ) * 6.0 ) * ( 0.35 + 0.8 * blotch( at * 5.0 ) ) * 0.80 + smoothstep( 0.42, 0.76, blotch( at * 1.9 ) ) * 0.36
+       + worn * 0.18 * blotch( at * 7.0 ) + drops( at * 3.1, 0.80 ) * 0.42 + drops( at * 10.0 + 3.0, 0.90 ) * 0.5;
+  dirtTint = vec3( 0.40, 0.31, 0.20 );`;
+
 const surfaces = {
+  br_floor: BACKROOM_FLOOR,
   wc_floor: WASHROOM_FLOOR,
   wc_tile: /* glsl */ `${WALL}
     float runs = smoothstep( 0.68, 0.92, cloud( vec2( at.x * 20.0, at.y * 1.2 ) ) ) * ( 1.0 - smoothstep( 0.7, 1.5, vWorld.y ) );
@@ -90,7 +99,8 @@ const surfaces = {
     dirt = low * 0.55 + hands * 0.26 + kicks * 0.40;`,
 };
 surfaces.walnut = surfaces.oak;
-surfaces.wc_plaster = surfaces.plaster;
+surfaces.wc_plaster = surfaces.br_upper = surfaces.plaster;
+surfaces.br_lower = surfaces.br_enamel = surfaces.br_metal = surfaces.door_paint;
 
 /** Splices a dirt layer into a baked-light material: darker, browner and duller where hands, feet and fat reach. */
 export function addGrime(material, { moving = false } = {}) {
@@ -99,7 +109,7 @@ export function addGrime(material, { moving = false } = {}) {
   const dress = material.onBeforeCompile;
   const key = material.customProgramCacheKey;
   material.onBeforeCompile = (shader, renderer) => {
-    dress(shader, renderer);
+    dress.call(material, shader, renderer);
     if (moving) {
       shader.vertexShader = shader.vertexShader
         .replace('#include <common>', '#include <common>\nvarying vec3 vStill;')
@@ -117,5 +127,5 @@ export function addGrime(material, { moving = false } = {}) {
           roughnessFactor = mix( roughnessFactor, 0.80, dirt * 0.75 );
         }`);
   };
-  material.customProgramCacheKey = () => `${key()}-grime-${material.name}-${moving}`;
+  material.customProgramCacheKey = () => `${key.call(material)}-grime-${material.name}-${moving}`;
 }

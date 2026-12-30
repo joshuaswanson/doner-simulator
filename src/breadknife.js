@@ -97,6 +97,7 @@ export class BreadKnife {
 
   toggle() {
     this.held = !this.held;
+    if (this.held) this.onTake?.();
     this.ambience.clack();
   }
 

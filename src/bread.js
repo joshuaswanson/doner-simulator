@@ -36,7 +36,8 @@ const colour = /* glsl */ `
   dough = mix( dough, dough * vec3( 0.86, 0.62, 0.36 ), golden );
   dough = mix( dough, vec3( 0.20, 0.075, 0.022 ), dark * 0.62 );
   dough = mix( dough, vec3( 0.014, 0.011, 0.010 ), charred * ( crumbSide ? 0.75 : 0.96 ) );
-  diffuseColor.rgb = dough;`;
+  float dusty = vPose.z * smoothstep( 0.0, 0.5, vPose.z + ( crumbSide ? - 0.25 : 0.15 ) * uneven + 0.25 * raised );
+  diffuseColor.rgb = mix( dough, vec3( 0.90, 0.885, 0.84 ), dusty );`;
 
 const shade = /* glsl */ `
   float gap = max( vLocal.x - ${LOAF.hinge}, 0.0 ) * vPose.x;
@@ -70,7 +71,7 @@ function breadMaterial(source) {
       .replace('#include <common>', `#include <common>\n${head}`)
       .replace('#include <map_fragment>', `#include <map_fragment>${colour}`)
       .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\nroughnessFactor = mix( crumbSide ? 0.95 : seed ? 0.45 : roughnessFactor, 0.9, charred );')
-      .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\ntotalEmissiveRadiance += diffuseColor.rgb * vec3( 1.0, 0.76, 0.48 ) * vPose.w * 0.30;');
+      .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\ntotalEmissiveRadiance += vec3( 1.0, 0.50, 0.14 ) * vPose.w * 0.62;');
   };
   material.customProgramCacheKey = () => 'bread';
   return material;
@@ -86,11 +87,11 @@ export class Loaf {
   }
 
   renew() {
-    Object.assign(this, { toast: 0, heat: 0, slit: 0, gape: 0, gapeSpeed: 0, gapeGoal: 0, above: 0, below: 0, glow: 0, inviting: false, inOven: false, warmth: 0, support: null, stiffness: 11 });
+    Object.assign(this, { toast: 0, heat: 0, slit: 0, gape: 0, gapeSpeed: 0, gapeGoal: 0, above: 0, below: 0, glow: 0, inviting: false, inOven: false, warmth: 0, powder: 0, support: null, stiffness: 11 });
   }
 
   get raw() {
-    return this.toast < 0.05 && this.slit === 0;
+    return this.toast < 0.05 && this.slit === 0 && this.powder < 0.05;
   }
 
   /** Sends the loaf to rest on a surface at the given height. */
@@ -168,7 +169,7 @@ export class LoafBatch {
       loaf.update(dt);
       this.mesh.setMatrixAt(i, this.matrix.compose(loaf.position, loaf.quaternion, size));
       toasted.setX(i, loaf.toast);
-      pose.setXYZW(i, loaf.gape, loaf.warmth, 0, loaf.glow);
+      pose.setXYZW(i, loaf.gape, loaf.warmth, loaf.powder, loaf.glow);
       covered.setXY(i, loaf.below, loaf.above);
       const drop = loaf.support === null ? 1 : loaf.position.y - loaf.support;
       this.strength.setX(i, loaf.support === null ? 0 : 0.85 * Math.exp(-Math.max(drop, 0) * 26));
