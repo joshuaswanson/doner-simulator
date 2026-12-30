@@ -1,0 +1,180 @@
+import * as THREE from 'three';
+import { useBakedLight } from './materials.js';
+
+export const LOAF = { radius: 0.092, height: 0.052, equator: 0.0145, hinge: -0.055, spacing: 0.0480 };
+const UP = new THREE.Vector3(0, 1, 0);
+
+const vertexHead = /* glsl */ `
+  attribute vec4 part;
+  attribute float toasted;
+  attribute vec4 pose;
+  attribute vec2 covered;
+  varying vec4 vPart;
+  varying float vToasted;
+  varying vec4 vPose;
+  varying vec2 vCovered;
+  varying vec3 vLocal;
+  float bendAt( vec3 p ) { return pose.x * part.r * smoothstep( ${LOAF.hinge} - 0.012, ${LOAF.hinge} + 0.040, p.x ); }
+  vec2 turned( vec2 d, float a ) { return vec2( d.x * cos( a ) - d.y * sin( a ), d.x * sin( a ) + d.y * cos( a ) ); }`;
+
+const colour = /* glsl */ `
+  float kind = vPart.g;
+  bool crumbSide = kind < 0.15;
+  bool seed = kind > 0.15 && kind < 0.8;
+  vec3 dough = diffuseColor.rgb;
+  float patchy = dot( dough, vec3( 0.4, 0.4, 0.2 ) );
+  if ( seed ) dough = kind > 0.45 ? vec3( 0.80, 0.64, 0.38 ) : vec3( 0.028, 0.024, 0.026 );
+  if ( crumbSide ) dough = mix( dough, vec3( 0.52, 0.27, 0.10 ), smoothstep( 0.965, 0.99, vPart.b ) );
+  float toast = vToasted;
+  float raised = smoothstep( 0.014, 0.046, vLocal.y );
+  float uneven = 0.5 + 0.5 * sin( vLocal.x * 61.0 + 2.0 * sin( vLocal.z * 47.0 ) ) * sin( vLocal.z * 53.0 + 1.3 );
+  float exposed = crumbSide ? 0.30 * smoothstep( 0.50, 1.0, vPart.b ) : 0.55 + 0.30 * raised + 0.25 * uneven - 0.9 * ( patchy - 0.36 );
+  float golden = smoothstep( 0.0, 1.0, toast ) * clamp( exposed, 0.0, 1.0 );
+  float dark = smoothstep( 0.55, 1.5, toast + 0.5 * ( exposed - 0.75 ) ) * ( crumbSide ? 0.25 : 1.0 );
+  float charred = smoothstep( 1.4, 2.6, toast + 0.35 * ( exposed - 0.7 ) );
+  if ( ! crumbSide && ! seed ) dough = mix( dough * vec3( 0.55, 0.58, 0.62 ) + vec3( 0.34, 0.255, 0.150 ), dough, smoothstep( 0.0, 0.8, toast ) );
+  dough = mix( dough, dough * vec3( 0.86, 0.62, 0.36 ), golden );
+  dough = mix( dough, vec3( 0.20, 0.075, 0.022 ), dark * 0.62 );
+  dough = mix( dough, vec3( 0.014, 0.011, 0.010 ), charred * ( crumbSide ? 0.75 : 0.96 ) );
+  diffuseColor.rgb = dough;`;
+
+const shade = /* glsl */ `
+  float gap = max( vLocal.x - ${LOAF.hinge}, 0.0 ) * vPose.x;
+  float enclosed = vPart.g < 0.15 ? 0.06 + 0.94 * smoothstep( 0.0, 0.048, gap ) : 1.0;
+  float under = mix( 1.0, smoothstep( - 0.004, 0.016, vLocal.y ), vCovered.x * 0.88 );
+  float over = mix( 1.0, 1.0 - smoothstep( 0.028, 0.051, vLocal.y ), vCovered.y * 0.94 );
+  baked *= enclosed * under * over;
+  float reach = dot( baked, vec3( 0.3, 0.55, 0.15 ) );
+  baked = mix( baked, vec3( 1.35, 0.92, 0.52 ) * ( 0.05 + reach * 1.25 ), vPose.y * 0.85 );`;
+
+function breadMaterial(source) {
+  const material = source.clone();
+  material.vertexColors = false;
+  material.side = THREE.FrontSide;
+  for (const map of [material.map, material.normalMap]) map.anisotropy = 8;
+  material.normalScale.setScalar(0.8);
+  useBakedLight(material, 'volume', { shade });
+  const light = material.onBeforeCompile;
+  material.onBeforeCompile = (shader) => {
+    light(shader);
+    shader.vertexShader = shader.vertexShader
+      .replace('#include <common>', `#include <common>${vertexHead}`)
+      .replace('#include <beginnormal_vertex>', `#include <beginnormal_vertex>
+        objectNormal.xy = turned( objectNormal.xy, bendAt( position ) );`)
+      .replace('#include <begin_vertex>', `#include <begin_vertex>
+        vPart = part; vToasted = toasted; vPose = pose; vCovered = covered; vLocal = position;
+        vec2 hinge = vec2( ${LOAF.hinge}, ${LOAF.equator} );
+        transformed.xy = hinge + turned( transformed.xy - hinge, bendAt( position ) );`);
+    const head = 'varying vec4 vPart; varying float vToasted; varying vec4 vPose; varying vec2 vCovered; varying vec3 vLocal;';
+    shader.fragmentShader = shader.fragmentShader
+      .replace('#include <common>', `#include <common>\n${head}`)
+      .replace('#include <map_fragment>', `#include <map_fragment>${colour}`)
+      .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\nroughnessFactor = mix( crumbSide ? 0.95 : seed ? 0.45 : roughnessFactor, 0.9, charred );')
+      .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\ntotalEmissiveRadiance += diffuseColor.rgb * vec3( 1.0, 0.76, 0.48 ) * vPose.w * 0.30;');
+  };
+  material.customProgramCacheKey = () => 'bread';
+  return material;
+}
+
+export class Loaf {
+  constructor(index) {
+    this.index = index;
+    this.position = new THREE.Vector3(0, -5, 0);
+    this.quaternion = new THREE.Quaternion();
+    this.goal = { position: new THREE.Vector3(0, -5, 0), quaternion: new THREE.Quaternion() };
+    this.renew();
+  }
+
+  renew() {
+    Object.assign(this, { toast: 0, heat: 0, slit: 0, gape: 0, gapeSpeed: 0, gapeGoal: 0, above: 0, below: 0, glow: 0, inviting: false, inOven: false, warmth: 0, support: null, stiffness: 11 });
+  }
+
+  get raw() {
+    return this.toast < 0.05 && this.slit === 0;
+  }
+
+  /** Sends the loaf to rest on a surface at the given height. */
+  lay(x, y, z, yaw = 0) {
+    this.goal.position.set(x, y, z);
+    this.goal.quaternion.setFromAxisAngle(UP, yaw);
+    this.support = y;
+    this.route = null;
+  }
+
+  /** Passes through a waypoint before coming to rest, to enter an opening from the front. */
+  slide(via, x, y, z) {
+    this.lay(x, y, z);
+    this.route = { via, end: this.goal.position.clone() };
+    this.goal.position.copy(via);
+  }
+
+  settle() {
+    this.position.copy(this.goal.position);
+    this.quaternion.copy(this.goal.quaternion);
+  }
+
+  update(dt) {
+    if (this.route && this.position.distanceTo(this.route.via) < 0.05) {
+      this.goal.position.copy(this.route.end);
+      this.route = null;
+    }
+    const ease = 1 - Math.exp(-this.stiffness * dt);
+    this.position.lerp(this.goal.position, ease);
+    this.quaternion.slerp(this.goal.quaternion, ease);
+    this.gapeSpeed += ((this.gapeGoal - this.gape) * 130 - this.gapeSpeed * 13) * dt;
+    this.gape = Math.max(0, this.gape + this.gapeSpeed * dt);
+    this.glow = THREE.MathUtils.lerp(this.glow, this.inviting ? 1 : 0, 1 - Math.exp(-10 * dt));
+    this.warmth = THREE.MathUtils.lerp(this.warmth, this.inOven ? 1 : 0, 1 - Math.exp(-6 * dt));
+    this.heat = Math.max(0, this.heat - dt / 24);
+  }
+}
+
+const shadowShader = {
+  vertexShader: `attribute float strength; varying float vStrength; varying vec2 vAt;
+    void main() { vStrength = strength; vAt = position.xz; gl_Position = projectionMatrix * viewMatrix * instanceMatrix * vec4( position, 1.0 ); }`,
+  fragmentShader: `varying float vStrength; varying vec2 vAt;
+    void main() { gl_FragColor = vec4( 0.0, 0.0, 0.0, vStrength * ( 1.0 - smoothstep( 0.60, 1.0, length( vAt ) ) ) ); }`,
+};
+
+/** Draws every loaf in the shop, each with its own toasting, slit and pose, plus the soft shadow it rests in. */
+export class LoafBatch {
+  constructor(scene, model, count) {
+    const source = model.getObjectByName('loaf');
+    const geometry = source.geometry.clone();
+    geometry.setAttribute('part', geometry.getAttribute('color'));
+    geometry.deleteAttribute('color');
+    this.loaves = Array.from({ length: count }, (_, i) => new Loaf(i));
+    this.attributes = {};
+    for (const [name, size] of [['toasted', 1], ['pose', 4], ['covered', 2]]) {
+      this.attributes[name] = new THREE.InstancedBufferAttribute(new Float32Array(count * size), size).setUsage(THREE.DynamicDrawUsage);
+      geometry.setAttribute(name, this.attributes[name]);
+    }
+    this.mesh = new THREE.InstancedMesh(geometry, breadMaterial(source.material), count);
+    const plane = new THREE.PlaneGeometry(2, 2).rotateX(-Math.PI / 2);
+    this.strength = new THREE.InstancedBufferAttribute(new Float32Array(count), 1).setUsage(THREE.DynamicDrawUsage);
+    plane.setAttribute('strength', this.strength);
+    this.shadows = new THREE.InstancedMesh(plane, new THREE.ShaderMaterial({ ...shadowShader, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 }), count);
+    this.mesh.frustumCulled = this.shadows.frustumCulled = false;
+    scene.add(this.mesh, this.shadows);
+    this.matrix = new THREE.Matrix4();
+    this.flat = new THREE.Quaternion();
+  }
+
+  update(dt) {
+    const { toasted, pose, covered } = this.attributes;
+    const size = new THREE.Vector3(1, 1, 1);
+    for (const loaf of this.loaves) {
+      const i = loaf.index;
+      loaf.update(dt);
+      this.mesh.setMatrixAt(i, this.matrix.compose(loaf.position, loaf.quaternion, size));
+      toasted.setX(i, loaf.toast);
+      pose.setXYZW(i, loaf.gape, loaf.warmth, 0, loaf.glow);
+      covered.setXY(i, loaf.below, loaf.above);
+      const drop = loaf.support === null ? 1 : loaf.position.y - loaf.support;
+      this.strength.setX(i, loaf.support === null ? 0 : 0.85 * Math.exp(-Math.max(drop, 0) * 26));
+      const spread = 0.128 + Math.max(drop, 0) * 0.35;
+      this.shadows.setMatrixAt(i, this.matrix.compose(new THREE.Vector3(loaf.position.x, (loaf.support ?? -5) + 0.0012, loaf.position.z), this.flat, new THREE.Vector3(spread, 1, spread)));
+    }
+    for (const attribute of [toasted, pose, covered, this.strength, this.mesh.instanceMatrix, this.shadows.instanceMatrix]) attribute.needsUpdate = true;
+  }
+}

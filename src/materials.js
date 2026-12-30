@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { volume, volumeLight } from './lightvolume.js';
 import { meatShader } from './meat.js';
 import { PROBE_CUSTOMER, PROBE_STAFF, PROBE_STREET, PROBE_WASHROOM, ROOM_MAX, ROOM_MIN, STREET_MAX, STREET_MIN, WASHROOM_MAX, WASHROOM_MIN } from './room.js';
 
@@ -61,6 +62,8 @@ export const boxProjection = /* glsl */ `
 const lightSources = {
   shell: 'vec3 baked = texture2D( lightMap, vLightMapUv ).rgb;',
   vertex: `vec3 baked = vBaked * vBaked * ${VERTEX_LIGHT_RANGE}.0;`,
+  volume: `vec3 facingWorld = transformDirectionByInverseViewMatrix( normal, viewMatrix );
+    vec3 baked = volumeLight( vWorld + facingWorld * 0.02, facingWorld );`,
   spit: /* glsl */ `
     vec2 around = vWorld.xz - spitAxis.xz;
     float turn = fract( atan( - around.y, around.x ) / PI2 );
@@ -68,10 +71,11 @@ const lightSources = {
     baked = mix( baked, vec3( dot( baked, vec3( 0.3, 0.55, 0.15 ) ) ) * vec3( 1.12, 1.0, 0.86 ), 0.62 ) * 1.15;`,
 };
 
-export function useBakedLight(material, kind, { spit, mirrored = false, setting = 'shop' } = {}) {
+export function useBakedLight(material, kind, { spit, mirrored = false, setting = 'shop', shade = '' } = {}) {
   material.envMapIntensity = 1;
   material.onBeforeCompile = (shader) => {
     Object.assign(shader.uniforms, settings[setting].constants, probes, { staffMap: settings[setting].probe });
+    if (kind === 'volume') Object.assign(shader.uniforms, volume);
     if (spit) Object.assign(shader.uniforms, spit);
 
     shader.vertexShader = shader.vertexShader
@@ -79,7 +83,11 @@ export function useBakedLight(material, kind, { spit, mirrored = false, setting 
         varying vec3 vWorld;
         ${kind === 'vertex' ? 'attribute vec3 baked; varying vec3 vBaked;' : ''}`)
       .replace('#include <project_vertex>', `#include <project_vertex>
-        vWorld = ( modelMatrix * vec4( transformed, 1.0 ) ).xyz;
+        vec4 placed = vec4( transformed, 1.0 );
+        #ifdef USE_INSTANCING
+          placed = instanceMatrix * placed;
+        #endif
+        vWorld = ( modelMatrix * placed ).xyz;
         ${kind === 'vertex' ? 'vBaked = baked;' : ''}`);
 
     if (kind === 'spit') {
@@ -100,9 +108,11 @@ export function useBakedLight(material, kind, { spit, mirrored = false, setting 
         ${kind === 'spit' ? 'uniform sampler2D spitLight; uniform vec3 spitAxis; uniform float spitHeight;' : ''}
         ${mirrored ? 'uniform sampler2D mirror; uniform mat4 mirrorMatrix;' : ''}
         uniform samplerCube staffMap;
+        ${kind === 'volume' ? volumeLight : ''}
         ${boxProjection}`)
       .replace('#include <lights_fragment_maps>', /* glsl */ `
         ${lightSources[kind]}
+        ${shade}
         vec3 upView = normalize( ( viewMatrix * vec4( 0.0, 1.0, 0.0, 0.0 ) ).xyz );
         float relief = clamp( dot( normal - nonPerturbedNormal, upView ) * 1.1, - 0.55, 0.7 );
         irradiance += baked * PI * ( 1.0 + relief );

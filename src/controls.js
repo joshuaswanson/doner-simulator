@@ -5,10 +5,10 @@ const TOUCH_LOOK = 2.1;
 const PAD_RADIUS = 46;
 const CENTRE = new THREE.Vector2();
 
-/** Routes mouse and any number of fingers to looking, walking and the slicer. */
+/** Routes mouse and any number of fingers to looking, walking and whatever is within reach. */
 export class Controls {
-  constructor({ element, player, slicer, washroom, pad, reticle }) {
-    Object.assign(this, { element, player, slicer, washroom, pad, reticle });
+  constructor({ element, player, slicer, kitchen, washroom, pad, reticle }) {
+    Object.assign(this, { element, player, slicer, kitchen, washroom, pad, reticle });
     this.fingers = new Map();
     this.knob = pad.firstElementChild;
     this.hovered = null;
@@ -18,7 +18,7 @@ export class Controls {
     element.addEventListener('pointerdown', (event) => (event.pointerType === 'mouse' ? this.mouseDown(event) : this.fingerDown(event)));
     addEventListener('pointermove', (event) => (event.pointerType === 'mouse' ? this.mouseMove(event) : this.fingerMove(event)));
     for (const name of ['pointerup', 'pointercancel']) {
-      addEventListener(name, (event) => (event.pointerType === 'mouse' ? slicer.release() : this.fingerUp(event, name === 'pointerup')));
+      addEventListener(name, (event) => (event.pointerType === 'mouse' ? this.release() : this.fingerUp(event, name === 'pointerup')));
     }
     pad.addEventListener('pointerdown', (event) => this.padDown(event));
     for (const name of ['contextmenu', 'gesturestart', 'dblclick']) addEventListener(name, (event) => event.preventDefault());
@@ -33,33 +33,46 @@ export class Controls {
     return new THREE.Vector2((event.clientX / innerWidth) * 2 - 1, 1 - (event.clientY / innerHeight) * 2);
   }
 
-  /** 'tool', 'dock' or 'meat' for the slicer, a washroom target with an act(), or null. */
+  /** The nearest thing at this screen position that can be tapped (act) or held down on (press), or null. */
   under(pointer) {
-    return this.slicer.under(pointer) ?? this.washroom.under(this.slicer.castFrom(pointer));
+    const ray = this.slicer.castFrom(pointer).clone();
+    const found = [this.slicer, this.kitchen, this.washroom].flatMap((place) => place.under(ray) ?? []);
+    const nearest = found.sort((a, b) => a.distance - b.distance)[0];
+    return nearest?.act || nearest?.press ? nearest : null;
   }
 
-  use(target) {
-    if (target === 'tool' || target === 'dock') this.slicer.toggle();
-    else target?.act?.();
+  get working() {
+    return this.slicer.pressing || this.kitchen.cutting;
+  }
+
+  aim(pointer) {
+    this.slicer.aim.copy(pointer);
+    this.kitchen.aim.copy(pointer);
+  }
+
+  release() {
+    this.slicer.release();
+    this.kitchen.release();
   }
 
   mouseDown(event) {
     if (event.button !== 0) return;
     const pointer = this.locked ? CENTRE : this.toScreen(event);
     const target = this.under(pointer);
-    this.use(target);
-    if (target === 'meat' || (this.locked && !target)) this.slicer.press(pointer);
+    target?.act?.();
+    target?.press?.(pointer);
+    if (this.locked && !target) this.slicer.press(pointer);
     if (!this.locked) this.element.requestPointerLock()?.catch?.(() => {});
   }
 
   mouseMove(event) {
     this.mouse.copy(this.toScreen(event));
     if (!this.locked) {
-      if (this.slicer.pressing) this.slicer.aim.copy(this.mouse);
+      if (this.working) this.aim(this.mouse);
       else if (event.buttons & 1) this.player.look(event.movementX, event.movementY);
       return;
     }
-    const care = this.slicer.pressing ? 0.45 : 1;
+    const care = this.working ? 0.45 : 1;
     this.player.look(event.movementX * care, event.movementY * care);
   }
 
@@ -71,9 +84,9 @@ export class Controls {
     this.showPad();
     event.preventDefault();
     const target = this.under(this.toScreen(event));
-    const shaving = target === 'meat' && ![...this.fingers.values()].some(({ role }) => role === 'shave');
-    this.fingers.set(event.pointerId, { role: shaving ? 'shave' : 'look', target, x: event.clientX, y: event.clientY, travelled: 0 });
-    if (shaving) this.slicer.press(this.toScreen(event));
+    const pressing = target?.press && ![...this.fingers.values()].some(({ role }) => role === 'press');
+    this.fingers.set(event.pointerId, { role: pressing ? 'press' : 'look', target, x: event.clientX, y: event.clientY, travelled: 0 });
+    if (pressing) target.press(this.toScreen(event));
   }
 
   padDown(event) {
@@ -98,7 +111,7 @@ export class Controls {
       this.player.stick.set((dx / (length || 1)) * strength, (-dy / (length || 1)) * strength);
       return;
     }
-    if (finger.role === 'shave') this.slicer.aim.copy(this.toScreen(event));
+    if (finger.role === 'press') this.aim(this.toScreen(event));
     else this.player.look(dx * TOUCH_LOOK, dy * TOUCH_LOOK);
     finger.travelled += Math.hypot(dx, dy);
     finger.x = event.clientX;
@@ -113,16 +126,16 @@ export class Controls {
       this.player.stick.set(0, 0);
       this.knob.style.transform = '';
       this.pad.classList.remove('active');
-    } else if (finger.role === 'shave') this.slicer.release();
-    else if (completed && finger.travelled < TAP_SLOP) this.use(finger.target);
+    } else if (finger.role === 'press') this.release();
+    else if (completed && finger.travelled < TAP_SLOP) finger.target?.act?.();
   }
 
   update() {
-    const { slicer, reticle, element } = this;
-    if (this.locked) slicer.aim.copy(CENTRE);
+    const { reticle, element } = this;
+    if (this.locked) this.aim(CENTRE);
     this.hovered = this.locked ? this.under(CENTRE) : this.fingers.size ? null : this.under(this.mouse);
     reticle.classList.toggle('shown', this.locked);
-    reticle.classList.toggle('inviting', this.hovered !== null && !slicer.pressing);
+    reticle.classList.toggle('inviting', this.hovered !== null && !this.working);
     element.classList.toggle('inviting', this.hovered !== null);
     return this.hovered;
   }

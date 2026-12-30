@@ -15,6 +15,8 @@ import { glassMaterial, probes, useBakedLight } from './materials.js';
 import { addGrime } from './grime.js';
 import { Fryer } from './fryer.js';
 import { MeatSurface } from './meat.js';
+import { Kitchen } from './kitchen.js';
+import { loadLightVolume } from './lightvolume.js';
 import { FloorMirror } from './mirror.js';
 import { Player } from './player.js';
 import { PROBE_CUSTOMER, PROBE_STAFF, PROBE_STREET, PROBE_WASHROOM, SPITS } from './room.js';
@@ -59,7 +61,7 @@ function asGltfLightmap(texture) {
 }
 
 async function loadShop() {
-  const [gltf, shellLight, fixtureLight, streetLight, kalbLight, haehnchenLight, street, slicer, colliders, washroomLight, washroom, shapes] = await Promise.all([
+  const [gltf, shellLight, fixtureLight, streetLight, kalbLight, haehnchenLight, street, slicer, colliders, washroomLight, washroom, shapes, bread] = await Promise.all([
     models.loadAsync(`${ASSETS}/shop.glb`),
     loadLight('shell'),
     loadLight('fix'),
@@ -72,14 +74,16 @@ async function loadShop() {
     loadLight('wc'),
     models.loadAsync(`${ASSETS}/wc.glb`),
     fetch('/assets/liquids.json').then((response) => response.json()),
+    models.loadAsync(`${ASSETS}/bread.glb`),
+    loadLightVolume('/assets/light_volume.bin'),
   ]);
   const lightmaps = { shell: asGltfLightmap(shellLight), fix: asGltfLightmap(fixtureLight), street: asGltfLightmap(streetLight), wc: asGltfLightmap(washroomLight) };
   const spitLights = { spit_kalb: kalbLight, spit_haehnchen: haehnchenLight };
-  return { shop: gltf.scene, street: street.scene, slicer: slicer.scene, washroom: washroom.scene, shapes, lightmaps, spitLights, colliders };
+  return { shop: gltf.scene, street: street.scene, slicer: slicer.scene, washroom: washroom.scene, bread: bread.scene, shapes, lightmaps, spitLights, colliders };
 }
 
 function groupName(mesh) {
-  for (let node = mesh; node; node = node.parent) if (/^(shell|fix|vtx|emit|glass|spit_\w+|street|streetvtx|streetemit|wc|wcvtx|wcemit|wcmirror|door)$/.test(node.name)) return node.name;
+  for (let node = mesh; node; node = node.parent) if (/^(shell|fix|vtx|emit|glass|ovendoor|ovenglass|spit_\w+|street|streetvtx|streetemit|wc|wcvtx|wcemit|wcmirror|door)$/.test(node.name)) return node.name;
 }
 
 function sharpen(material) {
@@ -89,7 +93,7 @@ function sharpen(material) {
 }
 
 function dressShop({ shop, lightmaps, spitLights }) {
-  const dressed = { spits: [], burners: [], unmirrored: [], glass: [], small: [], broadcast: null };
+  const dressed = { spits: [], burners: [], elements: [], unmirrored: [], glass: [], small: [], broadcast: null };
   const glass = glassMaterial();
   const meshes = [];
   shop.traverse((node) => node.isMesh && meshes.push(node));
@@ -116,7 +120,7 @@ function dressShop({ shop, lightmaps, spitLights }) {
       useBakedLight(material, 'shell', { mirrored: isFloor });
       addGrime(material);
       if (isFloor) dressed.unmirrored.push(mesh);
-    } else if (group === 'vtx') {
+    } else if (group === 'vtx' || group === 'ovendoor') {
       litByVertices(mesh);
       dressed.small.push(mesh);
       if (material.name.includes('leaves')) {
@@ -126,9 +130,9 @@ function dressShop({ shop, lightmaps, spitLights }) {
       }
       if (material.emissive.getHex() === 0) {
         useBakedLight(material, 'vertex');
-        addGrime(material);
+        addGrime(material, { moving: group === 'ovendoor' });
       }
-    } else if (group === 'glass') {
+    } else if (group === 'glass' || group === 'ovenglass') {
       dressed.glass.push(mesh);
       mesh.renderOrder = 1;
       mesh.material = material.map
@@ -136,6 +140,7 @@ function dressShop({ shop, lightmaps, spitLights }) {
         : glass;
     } else if (group === 'emit') {
       if (material.name === 'burner') dressed.burners.push(material);
+      if (material.name === 'oven_element') dressed.elements.push(material);
       if (material.name === 'tv_screen') {
         dressed.broadcast = new FootballBroadcast(material.emissiveMap);
         material.emissiveMap = dressed.broadcast.texture;
@@ -383,9 +388,13 @@ const slicer = new Slicer({
   environment: probes.staffMap.value,
 });
 const washroom = new Washroom({ scene, model: assets.washroom, shapes: assets.shapes, ambience, player, fixtures: washroomParts.fixtures });
+const kitchen = new Kitchen({ scene, camera, model: assets.bread, ovenParts: { door: assets.shop.getObjectByName('ovendoor'), glass: assets.shop.getObjectByName('ovenglass'), elements: dressed.elements }, ambience, slicer });
+slicer.onTake = () => kitchen.knife.held && kitchen.knife.toggle();
+dressed.unmirrored.push(kitchen.batch.mesh, kitchen.batch.shadows, kitchen.steam.mesh, kitchen.knife.crumbs);
 const fryer = new Fryer(assets.shop, dressed.small);
 const controls = new Controls({
   washroom,
+  kitchen,
   element: renderer.domElement,
   player,
   slicer,
@@ -406,12 +415,14 @@ const timer = new THREE.Timer();
 function frame(now) {
   adaptResolution(now);
   timer.update(now);
-  const dt = Math.min(timer.getDelta(), 0.1);
+  const dt = THREE.MathUtils.clamp(timer.getDelta(), 0, 0.1);
   const time = timer.getElapsed();
   player.update(dt);
   ambience.follow(camera);
   for (const { mesh, speed } of dressed.spits) mesh.rotation.y += speed * dt;
-  slicer.update(dt, time, controls.update());
+  const hovered = controls.update();
+  slicer.update(dt, time, hovered);
+  kitchen.update(dt, time, hovered);
   washroom.update(dt, time);
   fryer.update(dt, time, camera);
   const shopVisible = !(washroom.inside && washroom.shut);
@@ -427,7 +438,7 @@ function frame(now) {
   composer.render();
 }
 
-if (import.meta.env.DEV) window.shop = { renderer, scene, camera, player, bloom, frame, dressed, slicer, controls, washroom, fryer };
+if (import.meta.env.DEV) window.shop = { renderer, scene, camera, player, bloom, frame, dressed, slicer, controls, washroom, fryer, kitchen };
 
 renderer.setAnimationLoop(frame);
 renderer.domElement.classList.add('ready');

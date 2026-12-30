@@ -119,6 +119,49 @@ export class Ambience {
     this.tap.gain.setTargetAtTime(running ? 0.30 : 0, this.context.currentTime, running ? 0.10 : 0.05);
   }
 
+  /** A looping noise that is only heard while its level is raised. */
+  held(name, position, type, frequency, Q = 0.7) {
+    this.loops ??= {};
+    if (!this.loops[name]) {
+      const source = new AudioBufferSourceNode(this.context, { buffer: this.white, loop: true });
+      const gain = new GainNode(this.context, { gain: 0 });
+      source.connect(new BiquadFilterNode(this.context, { type, frequency, Q })).connect(gain).connect(this.panner(position.toArray()));
+      source.start();
+      this.loops[name] = gain.gain;
+    }
+    return this.loops[name];
+  }
+
+  sawing(position, pace) {
+    if (!this.context || (!pace && !this.loops?.saw)) return;
+    this.held('saw', position, 'bandpass', 2700, 0.9).setTargetAtTime(pace * 0.34, this.context.currentTime, 0.018);
+  }
+
+  thud(position) {
+    if (!this.context) return;
+    this.burst(position, { type: 'lowpass', from: 480, to: 120, volume: 1.0, attack: 0.004, hold: 0.02, release: 0.15 });
+    this.burst(position, { type: 'bandpass', from: 1700, to: 1300, volume: 0.45, attack: 0.002, hold: 0.01, release: 0.12, Q: 6 });
+  }
+
+  pat(position, volume) {
+    if (!this.context) return;
+    this.burst(position, { type: 'lowpass', from: 520, to: 200, volume: 0.45 * volume, attack: 0.008, hold: 0.012, release: 0.09 });
+  }
+
+  ding(position) {
+    if (!this.context) return;
+    const now = this.context.currentTime;
+    const panner = this.panner(position.toArray());
+    for (const [frequency, volume, seconds] of [[2093, 0.34, 1.5], [5640, 0.10, 0.5], [4190, 0.07, 0.9]]) {
+      const oscillator = new OscillatorNode(this.context, { frequency });
+      const gain = new GainNode(this.context, { gain: volume });
+      gain.gain.exponentialRampToValueAtTime(0.0004, now + seconds);
+      oscillator.connect(gain).connect(panner);
+      oscillator.start(now);
+      oscillator.stop(now + seconds);
+    }
+  }
+
   latch(position) {
     if (!this.context) return;
     this.burst(position, { type: 'lowpass', from: 420, to: 160, volume: 1.1, attack: 0.004, hold: 0.012, release: 0.13 });

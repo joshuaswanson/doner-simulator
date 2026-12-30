@@ -79,13 +79,13 @@ export class Slicer {
     return this.caster.ray;
   }
 
-  /** What a press at this screen position would act on: 'tool', 'dock', 'meat' or null. */
-  under(pointer) {
-    const ray = this.castFrom(pointer);
+  /** The holder or the meat along the ray, with its distance and what pressing it does, or null. */
+  under(ray) {
+    this.caster.ray.copy(ray);
     const holder = this.caster.intersectObject(this.target)[0];
     const meat = this.meatOn(ray);
-    if (holder && holder.distance < REACH && !(meat && meat.distance < holder.distance)) return this.held ? 'dock' : 'tool';
-    return this.held && meat ? 'meat' : null;
+    if (holder && holder.distance < REACH && !(meat && meat.distance < holder.distance)) return { holder: true, distance: holder.distance, act: () => this.toggle() };
+    return this.held && meat ? { distance: meat.distance, press: (pointer) => this.press(pointer) } : null;
   }
 
   meatOn(ray) {
@@ -99,6 +99,7 @@ export class Slicer {
 
   toggle() {
     this.held = !this.held;
+    if (this.held) this.onTake?.();
     this.pressing = false;
     this.ambience.clack();
   }
@@ -134,7 +135,7 @@ export class Slicer {
     this.ambience.motor(this.pressing, cutting);
     this.flakes.update(dt);
 
-    const inviting = hovered === 'tool' || hovered === 'dock';
+    const inviting = Boolean(hovered?.holder);
     this.glow = THREE.MathUtils.lerp(this.glow, inviting ? 1 : 0, 1 - Math.exp(-10 * dt));
     for (const { material, inTool } of this.materials) {
       material.emissive.set(0xffc27a);

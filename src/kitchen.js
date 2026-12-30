@@ -1,0 +1,256 @@
+import * as THREE from 'three';
+import { LOAF, LoafBatch } from './bread.js';
+import { BreadKnife } from './breadknife.js';
+import { Oven, slotCentre } from './oven.js';
+import { Steam } from './steam.js';
+
+const REACH = 1.75;
+const SHELF = 1.3468;
+const COUNTER_BOARD = 0.9425;
+const COLUMNS = [
+  { x: 1.80, z: -2.010, y: SHELF, full: 4 },
+  { x: 1.80, z: -2.206, y: SHELF, full: 4 },
+  { x: 1.80, z: -2.402, y: SHELF, full: 3 },
+  { x: 1.95, z: -1.020, y: COUNTER_BOARD, full: 5 },
+];
+const SPARE = 8;
+const BOARD = new THREE.Vector3(0.42, 0.9355, -3.70);
+const BIN = new THREE.Vector3(2.795, 0.60, -7.175);
+const HELD = new THREE.Vector3(-0.175, -0.155, -0.40);
+
+const HELD_TURN = (() => {
+  const x = new THREE.Vector3(0.42, 0.80, 0.20).normalize();
+  const y = new THREE.Vector3(-0.40, 0.10, 0.90);
+  y.addScaledVector(x, -y.dot(x)).normalize();
+  return new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().makeBasis(x, y, new THREE.Vector3().crossVectors(x, y)));
+})();
+
+function pickBox(size, centre) {
+  const box = new THREE.Mesh(new THREE.BoxGeometry(...size));
+  box.position.copy(centre);
+  box.updateMatrixWorld();
+  return box;
+}
+
+/** Everything done with bread: taking it from a pile, toasting it in the oven, and slicing it open on the board. */
+export class Kitchen {
+  constructor({ scene, camera, model, ovenParts, ambience, slicer }) {
+    Object.assign(this, { camera, ambience, slicer });
+    this.steam = new Steam(scene);
+    this.oven = new Oven(scene, ovenParts, ambience, this.steam);
+    this.knife = new BreadKnife(scene, camera, model, ambience);
+    const stocked = COLUMNS.reduce((sum, { full }) => sum + full, 0);
+    this.batch = new LoafBatch(scene, model, stocked + SPARE);
+    this.spare = [...this.batch.loaves];
+    this.columns = COLUMNS.map((column) => ({
+      ...column, loaves: [],
+      box: pickBox([0.19, 1, 0.19], new THREE.Vector3(column.x, column.y, column.z)),
+    }));
+    this.columns.forEach((column) => this.stock(column));
+    this.hand = null;
+    this.onBoard = null;
+    this.discarded = [];
+    this.aim = new THREE.Vector2();
+    this.cutting = false;
+    this.caster = new THREE.Raycaster();
+    this.boxes = {
+      board: pickBox([0.40, 0.06, 0.40], new THREE.Vector3(0.40, 0.935, -3.70)),
+      oven: pickBox([0.51, 0.37, 0.43], new THREE.Vector3(0.304, 1.10, -2.36)),
+      bin: pickBox([0.30, 0.68, 0.38], new THREE.Vector3(2.795, 0.34, -7.18)),
+      loaf: new THREE.Mesh(new THREE.BoxGeometry(0.19, 0.045, 0.19)),
+    };
+    this.frustum = new THREE.Frustum();
+  }
+
+  stock(column) {
+    while (column.loaves.length < column.full && this.spare.length) {
+      const loaf = this.spare.pop();
+      loaf.renew();
+      column.loaves.push(loaf);
+      const level = column.loaves.length - 1;
+      const lean = () => (Math.random() - 0.5) * 0.008;
+      loaf.lay(column.x + lean(), column.y + level * LOAF.spacing, column.z + lean(), Math.random() * Math.PI * 2);
+      loaf.settle();
+    }
+    this.arrange(column);
+  }
+
+  arrange(column) {
+    column.loaves.forEach((loaf, level) => {
+      loaf.below = 1;
+      loaf.above = level < column.loaves.length - 1 ? 1 : 0;
+      loaf.support = level ? null : column.y;
+    });
+    const height = Math.max(column.loaves.length * LOAF.spacing, 0.03);
+    column.box.scale.y = height;
+    column.box.position.y = column.y + height / 2;
+    column.box.updateMatrixWorld();
+  }
+
+  restockUnseen() {
+    const empty = this.columns.filter(({ loaves }) => !loaves.length);
+    if (!empty.length || this.spare.length < 5) return;
+    this.frustum.setFromProjectionMatrix(new THREE.Matrix4().multiplyMatrices(this.camera.projectionMatrix, this.camera.matrixWorldInverse));
+    for (const column of empty) {
+      const seen = this.frustum.intersectsSphere(new THREE.Sphere(new THREE.Vector3(column.x, column.y + 0.08, column.z), 0.25));
+      if (!seen) this.stock(column);
+    }
+  }
+
+  hold(loaf) {
+    this.hand = loaf;
+    Object.assign(loaf, { support: null, route: null, above: 0, below: 0, gapeGoal: loaf.slit >= 1 ? 0.42 : 0 });
+    this.ambience.pat(loaf.position, 0.6);
+  }
+
+  letGo() {
+    const loaf = this.hand;
+    this.hand = null;
+    loaf.stiffness = 11;
+    this.ambience.pat(loaf.goal.position, 1);
+    return loaf;
+  }
+
+  columnTarget(column) {
+    if (!this.hand && column.loaves.length) {
+      return { loaf: column.loaves.at(-1), act: () => { this.hold(column.loaves.pop()); this.arrange(column); } };
+    }
+    if (this.hand?.raw && column.loaves.length < 6) {
+      return { loaf: column.loaves.at(-1), act: () => {
+        const loaf = this.letGo();
+        column.loaves.push(loaf);
+        loaf.lay(column.x, column.y + (column.loaves.length - 1) * LOAF.spacing, column.z, Math.random() * 6);
+        this.arrange(column);
+      } };
+    }
+    return null;
+  }
+
+  boardTarget() {
+    const loaf = this.onBoard;
+    if (!loaf) {
+      return this.hand && { act: () => {
+        this.onBoard = this.letGo();
+        this.onBoard.lay(BOARD.x, BOARD.y, BOARD.z);
+        Object.assign(this.onBoard, { below: 1, gapeGoal: this.onBoard.slit >= 1 ? 0.20 : 0 });
+      } };
+    }
+    if (this.knife.held && loaf.slit < 1) return { loaf, press: (pointer) => { this.aim.copy(pointer); this.cutting = true; } };
+    return this.hand ? null : { loaf, act: () => { this.onBoard = null; this.hold(loaf); } };
+  }
+
+  ovenTarget(ray) {
+    const { oven } = this;
+    const toggle = { door: true, act: () => oven.toggle() };
+    if (!oven.open) return toggle;
+    const pointed = oven.slots.find((slot) => slot.loaf && this.hit(this.loafBox(slotCentre(slot)), ray));
+    if (this.hand) {
+      const point = this.hit(this.boxes.oven, ray)?.point;
+      const slot = point && oven.freeSlot(point);
+      return slot ? { door: false, act: () => oven.place(this.letGo(), slot) } : toggle;
+    }
+    if (pointed && !oven.fresh) return { loaf: pointed.loaf, act: () => { const { loaf } = pointed; oven.remove(loaf); this.hold(loaf); } };
+    return toggle;
+  }
+
+  loafBox(centre) {
+    this.boxes.loaf.position.copy(centre);
+    this.boxes.loaf.updateMatrixWorld();
+    return this.boxes.loaf;
+  }
+
+  hit(box, ray) {
+    this.caster.ray.copy(ray);
+    return this.caster.intersectObject(box)[0];
+  }
+
+  knifeTarget() {
+    return { knife: true, act: () => {
+      if (!this.knife.held && this.slicer.held) this.slicer.toggle();
+      this.knife.toggle();
+    } };
+  }
+
+  /** The nearest bread-related thing along the ray, with its distance and what pressing it does. */
+  under(ray) {
+    const candidates = [
+      ...this.columns.map((column) => [column.box, () => this.columnTarget(column)]),
+      [this.boxes.board, () => this.boardTarget()],
+      [this.boxes.oven, () => this.ovenTarget(ray)],
+      [this.oven.doorBox, () => this.ovenTarget(ray)],
+      [this.knife.box, () => this.knifeTarget()],
+      [this.boxes.bin, () => this.hand && { act: () => this.discard() }],
+    ];
+    if (this.onBoard) candidates.push([this.loafBox(new THREE.Vector3(BOARD.x, BOARD.y + 0.02, BOARD.z)), () => this.boardTarget()]);
+    let nearest = null;
+    for (const [box, resolve] of candidates) {
+      const hit = this.hit(box, ray);
+      if (!hit || hit.distance > REACH || (nearest && nearest.distance <= hit.distance)) continue;
+      const target = resolve();
+      if (target) nearest = { ...target, distance: hit.distance };
+    }
+    return nearest;
+  }
+
+  discard() {
+    const loaf = this.letGo();
+    loaf.goal.position.copy(BIN).y = 0.80;
+    loaf.goal.quaternion.setFromEuler(new THREE.Euler(Math.PI / 2, 0, 0));
+    this.discarded.push(loaf);
+  }
+
+  release() {
+    this.cutting = false;
+  }
+
+  update(dt, time, hovered) {
+    for (const loaf of this.batch.loaves) loaf.inviting = hovered?.loaf === loaf;
+    this.oven.inviting = Boolean(hovered?.door);
+    this.knife.inviting = Boolean(hovered?.knife);
+    this.oven.update(dt, time);
+
+    const loaf = this.cutting && this.onBoard;
+    if (loaf) {
+      this.caster.setFromCamera(this.aim, this.camera);
+      const aimed = this.hit(this.loafBox(new THREE.Vector3(BOARD.x, BOARD.y + 0.02, BOARD.z)), this.caster.ray.clone());
+      const cut = this.knife.update(dt, time, aimed && loaf.slit < 1 ? loaf : null);
+      loaf.goal.position.z = BOARD.z + (cut ? Math.sin(this.knife.phase) * 0.0022 : 0);
+      if (loaf.slit >= 1) {
+        this.cutting = false;
+        loaf.gapeGoal = 0.20;
+      } else loaf.gapeGoal = loaf.slit * 0.05;
+    } else this.knife.update(dt, time, null);
+
+    if (this.hand) {
+      const { goal } = this.hand;
+      goal.position.copy(HELD);
+      goal.position.x *= Math.min(1, this.camera.aspect * 0.80);
+      goal.position.y += Math.sin(time * 1.4 + 1) * 0.002;
+      goal.position.applyMatrix4(this.camera.matrixWorld);
+      goal.quaternion.copy(HELD_TURN).premultiply(this.camera.quaternion);
+      const far = this.hand.position.distanceTo(goal.position);
+      this.hand.stiffness = THREE.MathUtils.lerp(this.hand.stiffness, far < 0.05 ? 26 : 12, 1 - Math.exp(-6 * dt));
+    }
+
+    for (const thrown of this.discarded) {
+      if (thrown.position.y > 0.74 && thrown.position.distanceTo(thrown.goal.position) < 0.05) thrown.goal.position.y = 0.30;
+      else if (thrown.position.y < 0.36) {
+        this.ambience.pat(BIN, 1.4);
+        thrown.lay(0, -5, 0);
+        thrown.settle();
+        this.spare.push(thrown);
+      }
+    }
+    this.discarded = this.discarded.filter((thrown) => thrown.position.y > -1);
+
+    for (const hot of this.batch.loaves) {
+      if (hot.heat > 0.05 && !this.oven.loaves.includes(hot) && Math.random() < dt * 7 * hot.heat) {
+        const from = new THREE.Vector3((Math.random() - 0.5) * 0.12, 0.03, (Math.random() - 0.5) * 0.12).applyQuaternion(hot.quaternion).add(hot.position);
+        this.steam.release(from, THREE.MathUtils.smoothstep(hot.toast, 1.6, 2.6) * 0.8, 0.020);
+      }
+    }
+    this.batch.update(dt);
+    this.steam.update(dt, time);
+    this.restockUnseen();
+  }
+}

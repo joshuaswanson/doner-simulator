@@ -220,7 +220,9 @@ export class Washroom {
       const hit = this.caster.intersectObject(target.box)[0];
       if (hit && (!nearest || hit.distance < nearest.distance)) nearest = { distance: hit.distance, target };
     }
-    return nearest?.target.act && nearest.distance < nearest.target.reach ? nearest.target : null;
+    if (!nearest) return null;
+    const { act, reach } = nearest.target;
+    return { distance: nearest.distance, act: nearest.distance < reach ? act : null };
   }
 
   swing(dt) {
