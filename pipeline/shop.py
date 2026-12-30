@@ -4,6 +4,7 @@ import bpy
 import numpy as np
 from mathutils import Matrix, Vector
 
+import backroom
 import wc
 from kit import *
 
@@ -45,12 +46,16 @@ def define_materials():
     mat("oven_enamel", "#4a4641", 0.40, nor=G / "plastic_nor.jpg", size=0.25)
     mat("oven_stone", "#b59c78", 0.93, nor=G / "plastic_nor.jpg", size=0.12)
     mat("oven_element", "#ff7a34", emit=8.0)
+    mat("foam", "#eeece6", 0.62, nor=G / "plastic_nor.jpg", nor_scale=0.6, size=0.05)
+    mat("foam_print", diff=G / "foam_print.png", rough=0.62)
     mat("wrap", diff=G / "wrap_paper.png", rough=0.7, size=0.22)
     mat("meat", diff=G / "meat_diff.jpg", nor=G / "meat_nor.jpg", rmap=G / "meat_rough.jpg")
     for name in ("garlic", "herb", "hot"):
         mat(f"sauce_{name}", diff=G / f"sauce_{name}_diff.jpg", nor=G / "sauce_nor.jpg", rough=0.16, size=0.16)
-    for name in ("cola", "orange", "zitrone", "eistee", "ayran"):
-        mat(f"can_{name}", diff=G / f"can_{name}.png", rough=0.3)
+    for name in ("cola", "orange", "zitrone", "eistee"):
+        mat(f"can_{name}", diff=G / f"can_{name}.png", nor=G / "can_nor.jpg", rough=0.24, metal=0.55)
+    mat("can_ayran", diff=G / "can_ayran.png", rough=0.3)
+    mat("can_metal", "#d3d4d3", 0.24, 1.0)
     for name in ("wasser", "spezi", "scharf", "kraeuter", "knoblauch", "pulbiber"):
         mat(f"label_{name}", diff=G / f"label_{name}.png", rough=0.5)
     mat("bottle_water", "#a9c9d6", 0.06)
@@ -95,7 +100,7 @@ def room():
     grid_quad("shell", "floor", (0, 0, 0), (1, 0, 0), (0, 1, 0), WIDTH, DEPTH, 0.6)
     front = [(WIDTH - DOOR[1], WIDTH - DOOR[0], DOOR[2], DOOR[3]), (WIDTH - WINDOW[1], WIDTH - WINDOW[0], WINDOW[2], WINDOW[3])]
     wall_with_openings("plaster", (WIDTH, 0, 0), (-1, 0, 0), WIDTH, 0, HEIGHT, front)
-    wall_with_openings("walltile", (0, 0, 0), (0, 1, 0), DEPTH, 0, 2.1, [])
+    wall_with_openings("walltile", (0, 0, 0), (0, 1, 0), DEPTH, 0, 2.1, [(5.78, 6.60, 0, 2.05)])
     wall_with_openings("plaster", (0, 0, 0), (0, 1, 0), DEPTH, 2.1, HEIGHT, [])
     wall_with_openings("walltile", (0, DEPTH, 0), (1, 0, 0), WIDTH, 0, 2.1, [(1.7, 2.55, 0, 2.05)])
     wall_with_openings("plaster", (0, DEPTH, 0), (1, 0, 0), WIDTH, 2.1, HEIGHT, [])
@@ -144,7 +149,7 @@ def room():
     box("fix", "steel", d0 + 0.2, -0.11, 2.02, d0 + 0.55, -0.045, 2.075, 0.004)
     block(-1, -1, WIDTH + 1, 0.0)
     wc.footprint()
-    block(-1, -1, 0, DEPTH + 1)
+    backroom.footprint()
     block(WIDTH, -1, WIDTH + 1, DEPTH + 1)
 
     sign("glass", "window_lettering", (1.95, -0.122, 1.95), (0, -1, 0), 2.0, 0.625)
@@ -450,10 +455,23 @@ def cup_stack(position, count):
         lathe("vtx", "paper", [(0, 0), (0.028, 0), (0.040, 0.092), (0.0425, 0.092), (0.0425, 0.096), (0.038, 0.096)], (x, y, z + i * 0.011), 20)
 
 
+FOAM_BOX = [(0, 0.056, 0.052), (0.002, 0.060, 0.056), (0.027, 0.071, 0.066), (0.0285, 0.0765, 0.0715), (0.0302, 0.0768, 0.0718), (0.0306, 0.0752, 0.0702), (0.0310, 0.0768, 0.0718),
+            (0.0328, 0.0765, 0.0715), (0.0340, 0.071, 0.066), (0.0560, 0.062, 0.057), (0.0585, 0.058, 0.053), (0.0585, 0.047, 0.042), (0.0565, 0.045, 0.040), (0.0565, 0.0005, 0.0005)]
+
+
 def takeaway_boxes(position, count):
+    """Hinged foam boxes, shut and stacked by someone in a hurry."""
     x, y, z = position
-    for i in range(count):
-        box("vtx", "white_plastic", x - 0.075, y - 0.07, z + i * 0.036, x + 0.075, y + 0.07, z + 0.034 + i * 0.036, 0.006)
+    for i in range(max(2, round(count * 0.036 / 0.0585))):
+        matrix = Matrix.Translation((x + rng.normal(0, 0.003), y + rng.normal(0, 0.003), z + i * 0.0570)) @ Matrix.Rotation(rng.normal(0, 0.045), 4, "Z")
+        parts = [wc.closed_loft("vtx", "foam", [[(px, py, level) for px, py in superellipse(0, 0, a, b, 7, 44) + [(a, 0)]] for level, a, b in FOAM_BOX])]
+        for side in (-1, 1):
+            parts.append(box("vtx", "foam", side * 0.0765 - 0.007, -0.014, 0.0285, side * 0.0765 + 0.007, 0.014, 0.0335, 0.002))
+            slope = [(side * 0.0716, -side * 0.032, 0.0352), (side * 0.0716, side * 0.032, 0.0352), (side * 0.0636, side * 0.032, 0.0548), (side * 0.0636, -side * 0.032, 0.0548)]
+            parts.append(quad("vtx", "foam_print", slope, ((0, 0.18), (1, 0.18), (1, 0.82), (0, 0.82))))
+        parts.append(sign("vtx", "foam_print", (0, 0, 0.0568), (0, 0, 1), 0.074, 0.037))
+        for part in parts:
+            part.data.transform(matrix)
 
 
 def fladenbrot(center, r=0.135, h=0.038, turn=0, group="vtx", arc=TAU, seeds=60, dome=False):
@@ -710,13 +728,44 @@ def menu_boards():
             tube("fix", "chrome", [(x - 0.03, y + side, z + height / 2), (x - 0.03, y + side, HEIGHT - 0.012)], 0.003, 6)
 
 
-def drinks_can(material, position, turn):
-    r = 0.033
-    lathe("vtx", material, [(r * 0.86, 0.006), (r, 0.016), (r, 0.098), (r * 0.86, 0.111)], position, 20)
-    lathe("vtx", "tin", [(0, 0.006), (r * 0.7, 0.006), (r * 0.78, 0), (r * 0.86, 0.006)], position, 20)
-    lathe("vtx", "tin", [(r * 0.86, 0.111), (r * 0.84, 0.115), (r * 0.78, 0.115), (r * 0.76, 0.110), (0, 0.110)], position, 20)
-    for obj in groups["vtx"][-3:]:
-        spin(obj, position, turn)
+CAN_ART = [(0.0252, 0.0065), (0.0275, 0.0082), (0.0312, 0.0118), (0.0326, 0.0150), (0.0331, 0.0190), (0.0331, 0.0960), (0.0329, 0.0985), (0.0318, 0.1012),
+           (0.0296, 0.1048), (0.0281, 0.1072), (0.0272, 0.1085)]
+CAN_FOOT = [(0, 0.0105), (0.010, 0.0095), (0.018, 0.0066), (0.0218, 0.0022), (0.0232, 0.0002), (0.0242, 0.0004), (0.0250, 0.0040), (0.0252, 0.0065)]
+CAN_RIM = [(0.0272, 0.1085), (0.0269, 0.1100), (0.0272, 0.1122), (0.0281, 0.1134), (0.0282, 0.1148), (0.0275, 0.1154), (0.0266, 0.1149), (0.0261, 0.1130),
+           (0.0252, 0.1086), (0.0243, 0.1078), (0.0234, 0.1086), (0.0228, 0.1104), (0.0222, 0.1108), (0, 0.1108)]
+
+
+def superellipse(cx, cy, a, b, n, count):
+    out = []
+    for i in range(count):
+        c, s = math.cos(TAU * i / count), math.sin(TAU * i / count)
+        out.append((cx + a * math.copysign(abs(c) ** (2 / n), c), cy + b * math.copysign(abs(s) ** (2 / n), s)))
+    return out
+
+
+def plate_with_hole(material, outer, inner, z, thick, lift=0.0):
+    """A stamped ring of sheet metal with a rolled edge."""
+    count = len(outer)
+    middle = [((a[0] * 0.72 + b[0] * 0.28), (a[1] * 0.72 + b[1] * 0.28)) for a, b in zip(outer, inner)]
+    rings = [(outer, 0.0), (outer, thick * 0.8), (middle, thick * 1.5), (inner, thick * 0.9), (inner, 0.0)]
+    vertices = [(x, y, z + dz + lift * (y / 0.012)) for ring, dz in rings for x, y in ring]
+    faces = [(j * count + i, j * count + (i + 1) % count, (j + 1) * count + (i + 1) % count, (j + 1) * count + i) for j in range(4) for i in range(count)]
+    return add("vtx", make_mesh(vertices, faces, [(0, 0)] * (4 * len(faces)), True, 60), material)
+
+
+def drinks_can(material, position, turn, detail=2):
+    segments = (18, 30, 48)[detail]
+    origin = (0, 0, 0)
+    parts = [lathe("vtx", material, CAN_ART, origin, segments, sharp=60), lathe("vtx", "can_metal", CAN_FOOT, origin, segments, sharp=60), lathe("vtx", "can_metal", CAN_RIM, origin, segments, sharp=60)]
+    if detail:
+        count = 20 if detail == 2 else 12
+        lid = 0.1108
+        parts.append(plate_with_hole("can_metal", superellipse(0, 0.0118, 0.0088, 0.0078, 2.3, count), superellipse(0, 0.0118, 0.0084, 0.0074, 2.3, count), lid - 0.0001, 0.00035))
+        parts.append(plate_with_hole("can_metal", superellipse(0, -0.0046, 0.0079, 0.0120, 2.7, count), superellipse(0, -0.0098, 0.0049, 0.0046, 2.4, count), lid + 0.0007, 0.0010, -0.0004))
+        parts.append(lathe("vtx", "can_metal", [(0.0031, lid), (0.0031, lid + 0.0024), (0.0022, lid + 0.0031), (0, lid + 0.0032)], (0, 0.0006, 0), 12))
+    matrix = Matrix.Translation(Vector(position)) @ Matrix.Rotation(turn, 4, "Z")
+    for part in parts:
+        part.data.transform(matrix)
 
 
 def spin(obj, position, turn):
@@ -741,7 +790,7 @@ def ayran_cup(position, turn):
         spin(obj, position, turn)
 
 
-def fridge(x0, stock):
+def fridge(x0, stock, name):
     x1, y0, y1, top = x0 + 0.70, 6.72, 7.36, 1.98
     w = 0.035
     box("fix", "black", x0, y0, 0.0, x1, y1, 0.13, 0.004)
@@ -751,11 +800,14 @@ def fridge(x0, stock):
     box("fix", "white_paint", x0, y0, 0.13, x1, y1, 0.17, 0.003)
     box("fix", "white_paint", x0, y0, 1.72, x1, y1, top, 0.003)
     sign("emit", "fridge_header", ((x0 + x1) / 2, y0 - 0.002, 1.85), (0, -1, 0), 0.66, 0.2)
+    leaf = f"fridgedoor{name}"
     front = y0 - 0.035
     for a in [(x0 + 0.004, 0.14, x0 + 0.05, 1.72), (x1 - 0.05, 0.14, x1 - 0.004, 1.72), (x0 + 0.05, 0.14, x1 - 0.05, 0.19), (x0 + 0.05, 1.67, x1 - 0.05, 1.72)]:
-        box("fix", "anthracite", a[0], front, a[1], a[2], y0 - 0.002, a[3], 0.004)
-    quad("glass", "glass", [(x0 + 0.05, front + 0.012, 0.19), (x1 - 0.05, front + 0.012, 0.19), (x1 - 0.05, front + 0.012, 1.67), (x0 + 0.05, front + 0.012, 1.67)])
-    tube("fix", "chrome", rounded_path([(x0 + 0.028, front, 0.80), (x0 + 0.028, front - 0.035, 0.82), (x0 + 0.028, front - 0.035, 1.18), (x0 + 0.028, front, 1.20)], 0.015), 0.008, 12)
+        box(leaf, "anthracite", a[0], front, a[1], a[2], y0 - 0.002, a[3], 0.004)
+    box(leaf, "rubber", x0 + 0.045, y0 - 0.004, 0.185, x0 + 0.053, y0 + 0.004, 1.675, 0)
+    box(leaf, "rubber", x1 - 0.053, y0 - 0.004, 0.185, x1 - 0.045, y0 + 0.004, 1.675, 0)
+    quad(f"fridgeglass{name}", "glass", [(x0 + 0.05, front + 0.012, 0.19), (x1 - 0.05, front + 0.012, 0.19), (x1 - 0.05, front + 0.012, 1.67), (x0 + 0.05, front + 0.012, 1.67)])
+    tube(leaf, "chrome", rounded_path([(x0 + 0.028, front, 0.80), (x0 + 0.028, front - 0.035, 0.82), (x0 + 0.028, front - 0.035, 1.18), (x0 + 0.028, front, 1.20)], 0.015), 0.008, 12)
     for x in (x0 + 0.045, x1 - 0.049):
         box("emit", "led_cool", x, y0 + 0.012, 0.22, x + 0.006, y0 + 0.024, 1.68, 0)
     for level, item in enumerate(stock):
@@ -776,30 +828,24 @@ def fridge(x0, stock):
                 elif kind == "ayran":
                     ayran_cup(position, turn)
                 else:
-                    drinks_can(f"can_{kind}", position, turn)
+                    drinks_can(f"can_{kind}", position, turn, 2 - row)
     block(x0, y0 - 0.04, x1, y1)
 
 
 def back_area():
-    fridge(2.98, ["wasser", "spezi+wasser", "cola+orange", "zitrone+eistee", "ayran"])
-    fridge(3.76, ["wasser+spezi", "cola", "eistee+zitrone", "orange+cola", "ayran"])
+    fridge(2.98, ["wasser", "spezi+wasser", "cola+orange", "zitrone+eistee", "ayran"], "left")
+    fridge(3.76, ["wasser+spezi", "cola", "eistee+zitrone", "orange+cola", "ayran"], "right")
 
     x0, x1 = 1.70, 2.55
     wc.leaf()
     for a in [(x0 - 0.03, 0, x0 + 0.05, 2.0), (x1 - 0.05, 0, x1 + 0.03, 2.0), (x0 - 0.03, 2.0, x1 + 0.03, 2.08)]:
         box("fix", "white_paint", a[0], 7.375, a[1], a[2], 7.45, a[3], 0.004)
-    place("wall_clock", ((x0 + x1) / 2, 7.398, 2.42), 0, 1.0, "fix")
+    clock("vtx", "clock", ((x0 + x1) / 2, 7.398, 2.42), 0)
 
     y0, y1 = 5.78, 6.60
-    box("fix", "door_paint", -0.02, y0 + 0.05, 0.005, 0.016, y1 - 0.05, 2.0, 0.003)
+    backroom.leaf()
     for a in [(y0 - 0.03, 0, y0 + 0.05, 2.0), (y1 - 0.05, 0, y1 + 0.03, 2.0), (y0 - 0.03, 2.0, y1 + 0.03, 2.07)]:
         box("fix", "white_paint", -0.01, a[0], a[1], 0.028, a[2], a[3], 0.004)
-    door_lever = len(groups["fix"])
-    lever((0, 0, 0), -1)
-    for obj in groups["fix"][door_lever:]:
-        obj.data.transform(Matrix.Translation((0.016, y0 + 0.13, 1.05)) @ Matrix.Rotation(math.radians(90), 4, "Z") @ Matrix.Scale(-1, 4, (1, 0, 0)))
-        obj.data.flip_normals()
-    sign("fix", "sign_private", (0.0175, (y0 + y1) / 2, 1.6), (1, 0, 0), 0.24, 0.09)
 
     sx0, sx1, sy0, sy1 = 0.22, 1.42, 6.94, 7.36
     for x in (sx0, sx1 - 0.03):
@@ -832,7 +878,7 @@ def back_area():
     box("fix", "steel", 2.655, 6.995, 0.62, 2.935, 7.365, 0.64, 0.004)
     box("fix", "black", 2.70, 7.05, 0.641, 2.89, 7.30, 0.643, 0)
     block(2.66, 7.0, 2.93, 7.36)
-    place("security_camera_02", (0.10, 7.22, 2.62), 140, 0.8)
+    security_camera((0.0, 7.10, 2.50), 90, 34, 14)
 
 
 def big_can(position):
@@ -841,11 +887,24 @@ def big_can(position):
     lathe("vtx", "tin", [(0.074, 0.150), (0.076, 0.153), (0.076, 0.162), (0.071, 0.162), (0.070, 0.157), (0, 0.157)], position, 28)
 
 
-def lever(position, direction):
-    x, y, z = position
-    box("fix", "chrome", x - 0.02, y - 0.006, z - 0.12, x + 0.02, y, z + 0.06, 0.003)
-    tube("fix", "chrome", rounded_path([(x, y, z), (x, y - 0.055, z), (x - 0.12, y - 0.055, z)], 0.015), 0.009, 12)
-    cylinder("fix", "chrome", (x, y - 0.012, z - 0.085), 0.011, 0.012, 16, axis="y")
+def clock(group, hands, location, turn):
+    """The three hands are separate objects pivoting on the clock's axis, all authored pointing at twelve."""
+    body, *pointers = place("wall_clock", (0, 0, 0), 0, 1.0, group)
+    body.data.transform(Matrix.Translation(Vector(location)) @ Matrix.Rotation(math.radians(turn), 4, "Z"))
+    for obj, name, tip in zip(pointers, ("hour", "minute", "second"), ((-0.0747, 0.0519), (0.0996, 0.0627), (0.0222, -0.1326))):
+        obj.data.transform(Matrix.Rotation(-math.atan2(*tip), 4, "Y"))
+        obj.location, obj.rotation_euler.z = location, math.radians(turn)
+        groups[group].remove(obj)
+        groups[f"{hands}{name}"] = [obj]
+
+
+def security_camera(location, wall_turn, pan, tilt):
+    pivot = Matrix.Translation((0, -0.152, 0.045))
+    on_wall = Matrix.Translation(Vector(location)) @ Matrix.Rotation(math.radians(wall_turn), 4, "Z")
+    aim = Matrix.Rotation(math.radians(pan - wall_turn), 4, "Z") @ Matrix.Rotation(math.radians(tilt), 4, "X")
+    body, mount = place("security_camera_02", (0, 0, 0))
+    mount.data.transform(on_wall)
+    body.data.transform(on_wall @ pivot @ aim @ pivot.inverted())
 
 
 def table(y, messy):
@@ -939,22 +998,19 @@ def decoration():
     for y in (1.45, 2.05, 2.8):
         cylinder("fix", "chrome", (WIDTH - 0.045, y, 1.80), 0.004, 0.045, 8, axis="x")
     framed("poster_istanbul", 3.42, 1.68, 0.60, 0.80)
-    framed("allergens", 5.86, 1.62, 0.30, 0.424)
+    framed("allergens", 6.30, 1.62, 0.30, 0.424)
 
     y, z = 4.66, 2.13
     box("fix", "black", WIDTH - 0.13, y - 0.50, z - 0.29, WIDTH - 0.09, y + 0.50, z + 0.29, 0.005, segments=2)
     box("fix", "black", WIDTH - 0.09, y - 0.12, z - 0.12, WIDTH, y + 0.12, z + 0.12, 0.004)
     sign("emit", "tv_screen", (WIDTH - 0.1315, y, z), (-1, 0, 0), 0.978, 0.55)
 
-    y = 6.30
+    y = 5.72
     sign("fix", "sign_extinguisher", (WIDTH - 0.004, y, 1.62), (-1, 0, 0), 0.20, 0.20, 0.0)
-    p = (WIDTH - 0.11, y, 0.42)
-    lathe("fix", "red_paint", [(0, 0), (0.068, 0), (0.075, 0.008), (0.075, 0.36), (0.066, 0.40), (0.035, 0.43), (0.022, 0.44)], p, 32)
-    lathe("fix", "extinguisher_label", [(0.0755, 0.12), (0.0755, 0.30)], p, 32)
-    cylinder("fix", "chrome", (p[0], y, p[2] + 0.44), 0.018, 0.04, 16)
-    box("fix", "black", p[0] - 0.075, y - 0.012, p[2] + 0.475, p[0] + 0.03, y + 0.012, p[2] + 0.488, 0.003)
-    box("fix", "black", p[0] - 0.075, y - 0.012, p[2] + 0.505, p[0] + 0.03, y + 0.012, p[2] + 0.516, 0.003, rotate=(10, "Y"))
-    tube("fix", "black", rounded_path([(p[0], y + 0.015, p[2] + 0.46), (p[0], y + 0.10, p[2] + 0.44), (p[0] - 0.01, y + 0.095, p[2] + 0.10)], 0.05), 0.009, 10)
+    box("fix", "red_paint", WIDTH - 0.006, y - 0.03, 0.62, WIDTH, y + 0.03, 0.90, 0.002)
+    box("fix", "red_paint", WIDTH - 0.040, y - 0.045, 0.40, WIDTH, y + 0.045, 0.406, 0.001)
+    for side in (-1, 1):
+        tube("fix", "red_paint", rounded_path([(WIDTH - 0.004, y + side * 0.026, 0.862), (WIDTH - 0.125, y + side * 0.026, 0.862), (WIDTH - 0.125, y + side * 0.026, 0.880)], 0.008), 0.0035, 10)
 
     box("fix", "white_plastic", 3.62, 0.0, 2.53, 4.12, 0.03, 2.78, 0.004)
     sign("emit", "sign_exit", (3.87, 0.0305, 2.655), (0, 1, 0), 0.47, 0.235)

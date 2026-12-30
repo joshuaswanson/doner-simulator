@@ -175,3 +175,32 @@ def show_material_uv(objects):
     for obj in objects:
         obj.data.uv_layers.active = obj.data.uv_layers["UVMap"]
         obj.data.uv_layers["UVMap"].active_render = True
+
+
+def bake_room(name, solid, small, unlit):
+    """A side room: one light-mapped shell, objects lit per vertex, and parts that need no light."""
+    shell, small, unlit = join(solid), [join(group) for group in small], [join(group) for group in unlit]
+    lightmap_uv(shell)
+    with MatteMetals():
+        bake_image(shell, f"light_{name}", 2048, 2048, 192)
+        for part in small:
+            bake_vertices(part, 320)
+    show_material_uv([shell])
+    used = {slot.material for part in (shell, *small) for slot in part.material_slots if slot.material}
+    for image in {node.image for material in used for node in material.node_tree.nodes if node.type == "TEX_IMAGE" and node.image}:
+        if max(image.size) > 1024:
+            ratio = 1024 / max(image.size)
+            image.scale(round(image.size[0] * ratio), round(image.size[1] * ratio))
+    export(f"{name}.glb", [shell, *small, *unlit])
+
+
+def preview(views, width=800, height=560, samples=32):
+    scene = bpy.context.scene
+    scene.cycles.samples = samples
+    scene.render.resolution_x, scene.render.resolution_y = width, height
+    scene.view_settings.view_transform = "AgX"
+    for name in [name for name in options if name in views] or views:
+        scene.camera = camera(*views[name])
+        scene.render.filepath = f"/tmp/doner_{name}.png"
+        bpy.ops.render.render(write_still=True)
+        log("rendered", name)

@@ -4,7 +4,7 @@ from pathlib import Path
 import bpy
 
 ASSETS = Path(__file__).parent.parent / "public" / "assets"
-SIZES = {"light_shell": 1536, "light_fix": 2048, "light_street": 2048, "light_wc": 1024, "light_spit_kalb": 256, "light_spit_haehnchen": 256}
+SIZES = {"light_shell": 1536, "light_fix": 2048, "light_street": 2048, "light_wc": 1024, "light_backroom": 1024, "light_spit_kalb": 256, "light_spit_haehnchen": 256}
 
 scene = bpy.context.scene
 settings = scene.render.image_settings

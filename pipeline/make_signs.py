@@ -2,6 +2,7 @@ import math
 import random
 from pathlib import Path
 
+import numpy as np
 from PIL import Image, ImageDraw, ImageFilter, ImageFont
 
 OUT = Path(__file__).parent / "source" / "generated"
@@ -87,20 +88,72 @@ def menu(index, title, rows):
     save(image, f"menu_{index}")
 
 
-def can(name, title, base, accent, text):
-    w, h = 1024, 512
+def can(name, title, base, accent, text, flavour):
+    w, h = 2048, 1024
     image, draw = canvas(w, h, base)
+    deep = tuple(int(int(base[i:i + 2], 16) * 0.55) for i in (1, 3, 5))
+    top = tuple(int(base[i:i + 2], 16) for i in (1, 3, 5))
+    for y in range(h):
+        t = (y / h) ** 1.4
+        draw.line([(0, y), (w, y)], fill=tuple(round(a * (1 - t) + b * t) for a, b in zip(top, deep)))
     for offset in (0, w // 2):
-        draw.polygon([(offset, 400), (offset + 512, 250), (offset + 512, 330), (offset, 480)], fill=accent)
-        layer = Image.new("L", (460, 210), 0)
-        size = 190
-        while ImageDraw.Draw(layer).textlength(title, font=font("script", size)) > 430:
+        for k, (lift, colour) in enumerate(((0, accent), (46, "#e9e6df"), (66, accent))):
+            curve = [(offset + x, 700 + lift - 190 * math.sin(math.pi * (x / 1024) ** 0.8)) for x in range(0, 1025, 16)]
+            draw.line(curve, fill=colour, width=(58, 9, 18)[k], joint="curve")
+        layer = Image.new("L", (700, 380), 0)
+        size = 330
+        while ImageDraw.Draw(layer).textlength(title, font=font("script", size)) > 620:
             size -= 6
-        ImageDraw.Draw(layer).text((230, 105), title, font=font("script", size), fill=255, anchor="mm")
-        layer = layer.rotate(12, expand=True, resample=Image.BICUBIC)
-        image.paste(Image.new("RGB", layer.size, text), (offset + 256 - layer.width // 2, 200 - layer.height // 2), layer)
-        draw.text((offset + 256, 486), "330 ml", font=font("narrowb", 30), fill=text, anchor="mm")
+        ImageDraw.Draw(layer).text((350, 190), title, font=font("script", size), fill=255, anchor="mm")
+        layer = layer.rotate(10, expand=True, resample=Image.BICUBIC)
+        place = (offset + 370 - layer.width // 2, 330 - layer.height // 2)
+        image.paste(Image.new("RGB", layer.size, deep), (place[0] + 9, place[1] + 11), layer)
+        image.paste(Image.new("RGB", layer.size, text), place, layer)
+        draw.text((offset + 370, 800), flavour, font=font("narrowb", 40), fill="#f4f1ea", anchor="mm")
+        draw.text((offset + 370, 862), "330 ml ℮", font=font("bold", 42), fill="#f4f1ea", anchor="mm")
+
+        x = offset + 770
+        draw.text((x, 150), "Nährwerte je 100 ml", font=font("narrowb", 24), fill="#f4f1ea")
+        for i, (label, value) in enumerate((("Energie", "176 kJ / 42 kcal"), ("Fett", "0 g"), ("Kohlenhydrate", "10,6 g"), ("davon Zucker", "10,6 g"), ("Eiweiß", "0 g"), ("Salz", "0 g"))):
+            y = 190 + i * 30
+            draw.line([(x, y), (x + 230, y)], fill="#f4f1ea", width=2)
+            draw.text((x, y + 4), label, font=font("narrow", 21), fill="#f4f1ea")
+            draw.text((x + 230, y + 4), value, font=font("narrow", 21), fill="#f4f1ea", anchor="ra")
+        draw.rectangle([x, 760, x + 210, 890], fill="white")
+        bars = random.Random(name)
+        run = x + 14
+        while run < x + 194:
+            wide = bars.choice((2, 3, 5))
+            draw.rectangle([run, 772, run + wide, 862], fill="black")
+            run += wide + bars.choice((3, 4, 6))
+        draw.text((x + 105, 876), "4 012345 678901", font=font("narrow", 20), fill="black", anchor="mm")
+        draw.rounded_rectangle([x + 60, 600, x + 140, 730], 14, outline="white", width=6)
+        draw.arc([x + 20, 610, x + 180, 740], 20, 160, fill="white", width=7)
+        draw.text((x + 100, 662), "PFAND", font=font("narrowb", 21), fill="white", anchor="mm")
+    draw.rectangle([0, 0, w, 24], fill="#d9d9d6")
+    draw.rectangle([0, h - 34, w, h], fill="#d9d9d6")
     save(image, f"can_{name}")
+
+
+def condensation():
+    """Cold-can droplets as a normal map: tiny mist everywhere, fat beads that have started to run."""
+    w, h = 2048, 1024
+    height = np.zeros((h, w), dtype=np.float32)
+    local = np.random.default_rng(5)
+    for count, low, high in ((5200, 2, 5), (900, 5, 10), (150, 10, 19)):
+        for _ in range(count):
+            x, y, r = int(local.integers(0, w)), int(local.integers(30, h - 30)), local.uniform(low, high)
+            n = int(r * 1.7) + 1
+            yy, xx = np.mgrid[-n:n + 1, -n:n + 1]
+            d = (xx / r) ** 2 + (yy / (r * local.uniform(1.0, 1.35))) ** 2
+            bead = r * 0.55 * np.sqrt(np.clip(1 - d, 0, 1))
+            rows, columns = np.clip(np.arange(y - n, y + n + 1), 0, h - 1), np.arange(x - n, x + n + 1) % w
+            patch = np.ix_(rows, columns)
+            height[patch] = np.maximum(height[patch], bead)
+    dx, dy = (np.roll(height, -1, 1) - np.roll(height, 1, 1)) / 2, (np.roll(height, -1, 0) - np.roll(height, 1, 0)) / 2
+    normal = np.dstack([-dx, dy, np.ones_like(height)])
+    normal /= np.linalg.norm(normal, axis=2, keepdims=True)
+    Image.fromarray(((normal * 0.5 + 0.5) * 255).astype(np.uint8)).save(OUT / "can_nor.jpg", quality=94)
 
 
 def ayran():
@@ -188,9 +241,24 @@ def istanbul():
         x, y, s = random.uniform(100, 700), random.uniform(260, 560), random.uniform(10, 24)
         draw.line([(x - s, y - s / 2), (x, y), (x + s, y - s / 2)], fill="#2c2438", width=5)
     draw.rectangle([0, 1400, w, h], fill="#f2e3c6")
-    draw.text((w / 2, 1506), "İSTANBUL", font=font("cond", 200), fill="#8a2f28", anchor="mm")
+    letters, spacing = "İSTANBUL", 34
+    face = font("cond", 128)
+    wide = sum(draw.textlength(c, font=face) for c in letters) + spacing * (len(letters) - 1)
+    left, top, _, low = draw.textbbox((0, 0), letters, font=face)
+    x, y = (w - wide) / 2, 1500 - (top + low) / 2
+    for letter in letters:
+        draw.text((x, y), letter, font=face, fill="#8a2f28")
+        x += draw.textlength(letter, font=face) + spacing
     image = image.filter(ImageFilter.GaussianBlur(0.8))
     save(image, "poster_istanbul")
+
+
+def foam_print():
+    image, draw = canvas(1024, 512, "#eeece6")
+    star(draw, 512, 150, 92, RED)
+    draw.text((512, 340), "YILDIZ DÖNER", font=font("cond", 170), fill=RED, anchor="mm")
+    draw.rectangle([200, 430, 824, 440], fill=RED)
+    save(image, "foam_print")
 
 
 def exit_sign():
@@ -324,10 +392,11 @@ def main():
     burner()
     for i, (title, rows) in enumerate(MENUS):
         menu(i, title, rows)
-    can("cola", "Cola", "#b0151b", "#7d0d12", "#ffffff")
-    can("orange", "Orange", "#ef7a10", "#ffd23a", "#ffffff")
-    can("zitrone", "Zitrone", "#1f8f3c", "#ffe14a", "#ffffff")
-    can("eistee", "Eistee", "#e9b23a", "#8a3b12", "#5a240a")
+    can("cola", "Cola", "#b0151b", "#7d0d12", "#ffffff", "Koffeinhaltiges Erfrischungsgetränk")
+    can("orange", "Orange", "#ef7a10", "#ffd23a", "#ffffff", "Mit 5 % Orangensaft")
+    can("zitrone", "Zitrone", "#1f8f3c", "#ffe14a", "#ffffff", "Zitronenlimonade")
+    can("eistee", "Eistee", "#e9b23a", "#8a3b12", "#5a240a", "Schwarztee mit Pfirsich")
+    condensation()
     ayran()
     bottle_label("wasser", "QUELL", "Mineralwasser · Classic", "#e8f3fb", "#17599c")
     bottle_label("spezi", "COLA-MIX", "Orange · koffeinhaltig", "#5a2a12", "#ffc438")
@@ -346,6 +415,7 @@ def main():
     notice("tag_soup", 700, 420, "#201a17", [("Tagesangebot", "script", 104, YELLOW, 90), ("Linsensuppe", "cond", 130, "white", 210), ("mit Brot  5,50 €", "cond", 92, CREAM, 325)])
     allergens()
     istanbul()
+    foam_print()
     exit_sign()
     extinguisher_sign()
     tv()

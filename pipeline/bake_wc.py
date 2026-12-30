@@ -24,30 +24,11 @@ shop.build()
 wc.build()
 log("built", {name: len(objects) for name, objects in kit.groups.items()})
 (OUT / "liquids.json").write_text(json.dumps(wc.liquid_shapes()))
-for obj in kit.groups["glass"] + kit.groups["proxy"]:
+for obj in kit.groups["glass"] + kit.groups["proxy"] + kit.groups["fridgeglassleft"] + kit.groups["fridgeglassright"]:
     obj.hide_render = True
 
 if PREVIEW:
-    scene = bpy.context.scene
-    scene.cycles.samples = 32
-    scene.render.resolution_x, scene.render.resolution_y = 800, 560
-    scene.view_settings.view_transform = "AgX"
-    for name in [name for name in options if name in VIEWS] or VIEWS:
-        scene.camera = camera(*VIEWS[name])
-        scene.render.filepath = f"/tmp/doner_{name}.png"
-        bpy.ops.render.render(write_still=True)
-        log("rendered", name)
+    preview(VIEWS)
     sys.exit()
 
-solid, small, glow, door, mirror = (join(name) for name in (wc.SOLID, wc.SMALL, wc.GLOW, wc.DOOR, wc.MIRROR))
-lightmap_uv(solid)
-with MatteMetals():
-    bake_image(solid, "light_wc", 2048, 2048, 192)
-    bake_vertices(small, 320)
-    bake_vertices(door, 320)
-show_material_uv([solid])
-for image in {n.image for m in bpy.data.materials if m.node_tree for n in m.node_tree.nodes if n.type == "TEX_IMAGE" and n.image}:
-    if max(image.size) > 1024 and any(slot.material and any(getattr(n, "image", None) == image for n in slot.material.node_tree.nodes) for o in (solid, small, door) for slot in o.material_slots):
-        ratio = 1024 / max(image.size)
-        image.scale(round(image.size[0] * ratio), round(image.size[1] * ratio))
-export("wc.glb", [solid, small, glow, door, mirror])
+bake_room("wc", wc.SOLID, [wc.SMALL, wc.DOOR, wc.PUMP, "wcflushbig", "wcflushsmall"], [wc.GLOW, wc.MIRROR])

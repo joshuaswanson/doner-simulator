@@ -40,25 +40,12 @@ VIEWS = {
     "table": ((3.45, 2.6, 1.40), (4.25, 2.05, 0.8), 28),
     "spits": ((1.25, 2.1, 1.6), (0.35, 1.1, 1.35), 20),
     "onions": ((1.9, 5.6, 1.5), (0.98, 6.66, 0.5), 30),
+    "cans": ((3.30, 6.42, 1.36), (3.45, 6.90, 1.10), 40),
+    "boxes": ((2.75, 2.45, 1.70), (1.85, 2.70, 1.35), 40),
+    "camera": ((1.3, 5.6, 1.62), (0.15, 7.15, 2.5), 35),
+    "doorway": ((1.5, 4.9, 1.62), (-0.6, 6.4, 1.1), 20),
     "back": ((2.4, 4.0, 1.62), (1.6, 7.4, 1.0), 18),
 }
-
-
-def preview():
-    scene = bpy.context.scene
-    scene.cycles.samples = 48
-    scene.render.resolution_x, scene.render.resolution_y = 960, 560
-    scene.view_settings.view_transform = "AgX"
-    scene.view_settings.exposure = 0.0
-    for obj in kit.groups["proxy"] + kit.groups["glass"] + kit.groups["ovenglass"]:
-        obj.hide_render = True
-    wanted = [name for name in options if name in VIEWS] or VIEWS
-    for name in wanted:
-        view = VIEWS[name]
-        scene.camera = camera(*view)
-        scene.render.filepath = f"/tmp/doner_{name}.png"
-        bpy.ops.render.render(write_still=True)
-        log("rendered", name)
 
 
 bpy.ops.wm.read_factory_settings(use_empty=True)
@@ -70,18 +57,24 @@ log("built", {name: len(objects) for name, objects in kit.groups.items()})
 (OUT / "colliders.json").write_text(json.dumps(kit.colliders))
 
 if PREVIEW:
-    preview()
+    for obj in kit.groups["proxy"] + kit.groups["glass"] + kit.groups["ovenglass"] + kit.groups["fridgeglassleft"] + kit.groups["fridgeglassright"]:
+        obj.hide_render = True
+    preview(VIEWS, 960, 560, 48)
     sys.exit()
 
 shell, fixtures, small = join("shell"), join("fix"), join("vtx")
 door, door_glass = join("ovendoor"), join("ovenglass")
+hands = [join(f"clock{name}") for name in ("hour", "minute", "second")]
+fridge_doors = [join(f"fridgedoor{side}") for side in ("left", "right")]
+fridge_glass = [join(f"fridgeglass{side}") for side in ("left", "right")]
 emitters, glass = join("emit"), join("glass")
 spits = [kit.groups[name][0] for name in ("spit_kalb", "spit_haehnchen")]
 proxies = {obj.name: obj for obj in kit.groups["proxy"]}
 lightmap_uv(shell)
 lightmap_uv(fixtures)
 
-glass.hide_render = door_glass.hide_render = True
+for pane in (glass, door_glass, *fridge_glass):
+    pane.hide_render = True
 for spit in spits:
     spit.hide_render = True
 
@@ -95,15 +88,16 @@ with MatteMetals():
     if "volume" in options:
         sys.exit()
     bake_vertices(small, 48 if quick else 320)
-    bake_vertices(door, 48 if quick else 512)
+    for part in (door, *hands, *fridge_doors):
+        bake_vertices(part, 48 if quick else 512)
     for name, proxy in proxies.items():
         bake_image(proxy, f"light_{name.removesuffix('_proxy')}", 256, 256, 64 if quick else 512)
 
-for part in kit.groups["door"]:
+for part in kit.groups["door"] + kit.groups["backdoor"]:
     bpy.data.objects.remove(part)
 for proxy in proxies.values():
     bpy.data.objects.remove(proxy)
-for obj in (glass, door_glass, *spits):
+for obj in (glass, door_glass, *fridge_glass, *spits):
     obj.hide_render = False
 show_material_uv((shell, fixtures))
 export("shop.glb")

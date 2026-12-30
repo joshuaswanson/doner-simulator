@@ -6,8 +6,9 @@ OPENING = (1.70, 2.55)
 LEDGE = 9.42
 TOILET_X, URINAL_Y, SINK_Y = 2.42, 8.90, 8.45
 WATERLINE = 0.235
+SOAP = (0.115, 0.130, 0.955)
 PUDDLE = 0.641
-SOLID, SMALL, GLOW, DOOR, MIRROR = "wc", "wcvtx", "wcemit", "door", "wcmirror"
+SOLID, SMALL, GLOW, DOOR, MIRROR, PUMP = "wc", "wcvtx", "wcemit", "door", "wcmirror", "wcpump"
 
 BOWL_OUTSIDE = [(0.056, 0.20, 0.004, 0.004, 0.004), (0.056, 0.20, 0.090, 0.120, 0.195), (0.10, 0.21, 0.125, 0.180, 0.208), (0.20, 0.24, 0.155, 0.235, 0.238),
                 (0.30, 0.27, 0.175, 0.260, 0.268), (0.36, 0.28, 0.182, 0.265, 0.278), (0.392, 0.28, 0.184, 0.267, 0.278), (0.401, 0.28, 0.178, 0.260, 0.272),
@@ -92,8 +93,8 @@ def toilet():
         cylinder(SMALL, "chrome", (TOILET_X + side * 0.075 - 0.02, LEDGE - 0.062, 0.424), 0.011, 0.04, 16, axis="x")
 
     box(SOLID, "white_plastic", TOILET_X - 0.123, LEDGE - 0.012, 0.93, TOILET_X + 0.123, LEDGE, 1.095, 0.005, segments=3)
-    for x0, x1 in ((-0.108, 0.028), (0.034, 0.108)):
-        box(SOLID, "satin", TOILET_X + x0, LEDGE - 0.017, 0.945, TOILET_X + x1, LEDGE - 0.010, 1.08, 0.003, segments=2)
+    for name, x0, x1 in (("big", -0.108, 0.028), ("small", 0.034, 0.108)):
+        box(f"wcflush{name}", "satin", TOILET_X + x0, LEDGE - 0.017, 0.945, TOILET_X + x1, LEDGE - 0.010, 1.08, 0.003, segments=2)
 
 
 def urinal():
@@ -140,8 +141,11 @@ def sink():
 
     box(SOLID, "anthracite", X1 - 0.016, SINK_Y - 0.235, 1.165, X1, SINK_Y + 0.235, 1.775, 0.003)
     quad(MIRROR, "mirror", [at(0.225, 0.0168, 1.175), at(-0.225, 0.0168, 1.175), at(-0.225, 0.0168, 1.765), at(0.225, 0.0168, 1.765)])
-    box(SMALL, "white_plastic", X1 - 0.095, SINK_Y + 0.30, 1.08, X1, SINK_Y + 0.40, 1.28, 0.012, segments=3)
-    box(SMALL, "soap", X1 - 0.0965, SINK_Y + 0.335, 1.12, X1 - 0.09, SINK_Y + 0.365, 1.22, 0.002)
+    u = SOAP[0]
+    box(SMALL, "white_plastic", X1 - 0.080, SINK_Y + u - 0.048, 0.985, X1, SINK_Y + u + 0.048, 1.155, 0.012, segments=3)
+    box(SMALL, "soap", X1 - 0.0815, SINK_Y + u - 0.012, 1.02, X1 - 0.078, SINK_Y + u + 0.012, 1.12, 0.002)
+    tube(SMALL, "white_plastic", rounded_path([at(u, 0.05, 0.99), at(u, SOAP[1], 0.975), at(u, SOAP[1], SOAP[2])], 0.012), 0.0065, 14)
+    box(PUMP, "white_plastic", X1 - 0.092, SINK_Y + u - 0.040, 0.998, X1 - 0.079, SINK_Y + u + 0.040, 1.022, 0.004, segments=3)
     box(SOLID, "white_plastic", X1 - 0.12, SINK_Y - 0.62, 1.20, X1, SINK_Y - 0.34, 1.56, 0.012, segments=3)
     quad(SMALL, "paper", [at(-0.40, 0.075, 1.12), at(-0.56, 0.075, 1.12), at(-0.56, 0.060, 1.20), at(-0.40, 0.060, 1.20)])
 
@@ -169,7 +173,7 @@ def accessories():
 
 
 def crumple(position, r):
-    local = np.random.default_rng(int(position[0] * 977 + position[1] * 131))
+    local = np.random.default_rng(int(abs(position[0]) * 977 + abs(position[1]) * 131))
     waves = [(Vector(local.normal(0, 1, 3)), local.uniform(0, TAU)) for _ in range(9)]
     n, m = 18, 12
     vertices = []
@@ -254,7 +258,7 @@ def liquid_shapes():
     return {
         "toilet": {"x": TOILET_X, "wall": LEDGE, "level": WATERLINE, "low": float(levels[0]), "high": float(levels[-1]), "sections": sections, "rings": rings},
         "urinal": {"x": X0 + 0.165, "y": URINAL_Y, "level": PUDDLE},
-        "sink": {"x": X1 - 0.205, "y": SINK_Y, "wall": X1, "spout": [0.156, 0.918], "basin": 0.767},
+        "sink": {"x": X1 - 0.205, "y": SINK_Y, "wall": X1, "spout": [0.156, 0.918], "basin": 0.767, "soap": SOAP},
         "door": {"hinge": [OPENING[0] + 0.05, 7.43], "width": OPENING[1] - OPENING[0] - 0.1},
     }
 
