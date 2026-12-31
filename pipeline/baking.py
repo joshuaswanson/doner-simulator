@@ -5,6 +5,7 @@ from pathlib import Path
 
 import bpy
 import numpy as np
+from mathutils.bvhtree import BVHTree
 
 sys.path.insert(0, str(Path(__file__).parent))
 import kit
@@ -16,6 +17,8 @@ OUT.mkdir(parents=True, exist_ok=True)
 options = sys.argv[sys.argv.index("--") + 1:] if "--" in sys.argv else []
 PREVIEW = "preview" in options
 VERTEX_RANGE = 16.0
+THIN = {"paper", "br_denim", "br_plaid", "br_orange", "br_bill_power", "br_bill_dunning", "br_bill_meat", "br_receipt", "br_news"}
+TOUCHING = 0.006
 
 started = time.time()
 
@@ -145,10 +148,45 @@ def bake_vertices(obj, samples):
     values = np.empty(len(attribute.data) * 4, dtype=np.float32)
     attribute.data.foreach_get("color", values)
     values = values.reshape(-1, 4)
+    uncover(obj, values)
     log("vertex light mean", values[:, :3].mean(), "max", values[:, :3].max())
     values[:, :3] = np.sqrt(np.clip(values[:, :3] / VERTEX_RANGE, 0, 1))
     values[:, 3] = 1
     attribute.data.foreach_set("color", values.ravel())
+
+
+def uncover(obj, values):
+    """Gives points of thin things that are pressed against something the light of the nearest open points, so that their darkness does not spread into view."""
+    mesh = obj.data
+    thin = {i for i, slot in enumerate(obj.material_slots) if slot.material and slot.material.name in THIN}
+    if not thin:
+        return
+    tree = BVHTree.FromPolygons([v.co for v in mesh.vertices], [tuple(f.vertices) for f in mesh.polygons])
+    inside = np.zeros(len(mesh.vertices), dtype=bool)
+    for face in mesh.polygons:
+        if face.material_index in thin:
+            inside[list(face.vertices)] = True
+    covered = np.zeros(len(inside), dtype=bool)
+    for i in np.flatnonzero(inside):
+        vertex = mesh.vertices[i]
+        covered[i] = tree.ray_cast(vertex.co + vertex.normal * 0.0002, vertex.normal, TOUCHING)[0] is not None
+    edges = np.empty(len(mesh.edges) * 2, dtype=np.int64)
+    mesh.edges.foreach_get("vertices", edges)
+    edges = edges.reshape(-1, 2)
+    edges = edges[covered[edges].any(axis=1)]
+    both = np.concatenate([edges, edges[:, ::-1]])
+    known, total = ~covered, int(covered.sum())
+    while True:
+        ready = both[known[both[:, 0]] & ~known[both[:, 1]]]
+        if not len(ready):
+            break
+        light, count = np.zeros((len(inside), 3)), np.zeros(len(inside))
+        np.add.at(light, ready[:, 1], values[ready[:, 0], :3])
+        np.add.at(count, ready[:, 1], 1)
+        fresh = count > 0
+        values[fresh, :3] = light[fresh] / count[fresh, None]
+        known |= fresh
+    log("uncovered", int((known & covered).sum()), "of", total, "pressed points")
 
 
 def camera(position, target, lens=20):

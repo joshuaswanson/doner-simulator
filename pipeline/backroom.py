@@ -1,5 +1,7 @@
 from contextlib import contextmanager
 
+from mathutils.bvhtree import BVHTree
+
 import kit
 import shop
 import wc
@@ -15,6 +17,8 @@ DESK_TOP = 0.745
 RACK = (-3.27, 4.75, -2.85, 5.85)
 SOFA = (-2.62, 5.92, -0.98, 6.69)
 CHAIR = (-1.92, 5.02)
+PAPER_CELL, PAPER_GAP, LIMPNESS, REACH = 0.010, 0.0010, 0.00004, 0.08
+trees = {}
 PRINTS = ("box_napkins", "box_foil", "box_bags", "box_spit", "box_chips", "sack_flour", "sack_onion", "pail", "oil", "rota", "cleaning", "bill_power",
           "bill_dunning", "bill_meat", "receipt", "news", "calendar", "smoking", "note", "spines")
 
@@ -30,7 +34,7 @@ def define_materials():
     mat("br_metal", "#74797a", 0.42, nor=G / "plastic_nor.jpg", size=0.4)
     mat("br_enamel", "#dcdad0", 0.30, nor=G / "plastic_nor.jpg", size=0.6)
     mat("br_cotton", "#c9c2b2", 0.95)
-    mat("br_denim", "#2a3650", 0.95, nor=G / "plastic_nor.jpg", size=0.05)
+    mat("br_denim", "#222b40", 0.95, nor=G / "plastic_nor.jpg", size=0.05)
     mat("br_orange", "#c4541a", 0.45)
     mat("br_blue", "#1f4f94", 0.45)
     mat("br_mop", "#8d8470", 0.98)
@@ -143,35 +147,95 @@ def carton(name, size, position, turn=0, tilt=None, opened=False):
         slab("cardboard", (length * 0.99, reach, 0.004), matrix @ turned @ Matrix.Translation((0, -out, h)) @ Matrix.Rotation(math.radians(angle), 4, "X") @ Matrix.Translation((0, -reach / 2, 0)))
 
 
-def sheet(material, w, h, position, turn=0, curl=0.012, tilt=None, seed=0):
+def lie(points, z, steps):
+    """Heights at which a limp sheet with these grid points comes to rest on whatever is already there."""
+    size = points.shape[0], points.shape[1]
+    fine = [np.linspace(0, n - 1, 2 * n - 1) for n in size]
+    grid = np.full((len(fine[0]), len(fine[1])), -np.inf)
+    under = near(points.reshape(-1, 2), z)
+    for a, v in enumerate(fine[0]):
+        for b, u in enumerate(fine[1]):
+            v0, u0 = int(v), int(u)
+            corners = points[v0:v0 + 2 if v % 1 else v0 + 1, u0:u0 + 2 if u % 1 else u0 + 1]
+            px, py = corners.reshape(-1, 2).mean(axis=0)
+            grid[a, b] = height_at(under, px, py, z + REACH)
+    padded = np.pad(grid, 2, constant_values=-np.inf)
+    spread = np.max([padded[a:a + grid.shape[0], b:b + grid.shape[1]] for a in range(5) for b in range(5)], axis=0)
+    support = spread[::2, ::2] + PAPER_GAP
+    level = np.full(size, support.max())
+    for _ in range(steps):
+        around = np.pad(level, 1, mode="edge")
+        level = np.maximum(support, (around[:-2, 1:-1] + around[2:, 1:-1] + around[1:-1, :-2] + around[1:-1, 2:]) / 4 - LIMPNESS)
+    return level
+
+
+def tree_of(obj):
+    if obj.name not in trees or trees[obj.name][3] != len(obj.data.vertices):
+        points = np.array([v.co for v in obj.data.vertices])
+        trees[obj.name] = (BVHTree.FromPolygons([tuple(p) for p in points], [tuple(f.vertices) for f in obj.data.polygons]), points.min(axis=0), points.max(axis=0), len(points))
+    return trees[obj.name]
+
+
+def near(points, z):
+    low, high = points.min(axis=0) - 0.01, points.max(axis=0) + 0.01
+    found = [tree_of(obj) for group in (SOLID, SMALL) for obj in kit.groups.get(group, [])]
+    return [tree for tree, a, b, _ in found if a[0] < high[0] and b[0] > low[0] and a[1] < high[1] and b[1] > low[1] and a[2] < z + REACH and b[2] > z - 0.3]
+
+
+def height_at(under, x, y, start):
+    hits = [tree.ray_cast(Vector((x, y, start)), Vector((0, 0, -1)), 0.4)[0] for tree in under]
+    return max((hit.z for hit in hits if hit), default=-np.inf)
+
+
+def top_of(x, y, radius, z):
+    """Where something round and rigid put down here would stand."""
+    rings = [(x + radius * k / 3 * math.cos(a), y + radius * k / 3 * math.sin(a)) for k in range(4) for a in np.linspace(0, TAU, 16, endpoint=False)]
+    under = near(np.array(rings), z)
+    return max(height_at(under, px, py, z + REACH) for px, py in rings) + 0.0004
+
+
+def sheet(material, w, h, position, turn=0, curl=0.012, seed=0, steps=1500):
+    """A sheet of paper dropped at a point: it settles over everything below it and its corners curl up."""
     local = np.random.default_rng(seed + 100)
     lift = local.uniform(0.2, 1, 4) * curl
-    n = 7
-    vertices, uvs = [], []
-    for j in range(n + 1):
-        for i in range(n + 1):
-            u, v = i / n, j / n
-            corner = lift[0] * ((1 - u) * (1 - v)) ** 2 + lift[1] * (u * (1 - v)) ** 2 + lift[2] * (u * v) ** 2 + lift[3] * ((1 - u) * v) ** 2
-            vertices.append(((u - 0.5) * w, (v - 0.5) * h, corner))
-            uvs.append((u, v))
-    faces = [(j * (n + 1) + i, j * (n + 1) + i + 1, (j + 1) * (n + 1) + i + 1, (j + 1) * (n + 1) + i) for j in range(n) for i in range(n)]
-    mesh = make_mesh(vertices, faces, [uvs[k] for f in faces for k in f], True)
-    mesh.transform(moved(position, turn, tilt))
-    return add(SMALL, mesh, material)
+    n, m = max(6, round(w / PAPER_CELL)), max(6, round(h / PAPER_CELL))
+    x, y, z = position
+    u, v = np.meshgrid(np.linspace(0, 1, n + 1), np.linspace(0, 1, m + 1))
+    a = math.radians(turn)
+    across, along = (u - 0.5) * w, (v - 0.5) * h
+    points = np.stack([x + across * math.cos(a) - along * math.sin(a), y + across * math.sin(a) + along * math.cos(a)], axis=-1)
+    corner = lift[0] * ((1 - u) * (1 - v)) ** 2 + lift[1] * (u * (1 - v)) ** 2 + lift[2] * (u * v) ** 2 + lift[3] * ((1 - u) * v) ** 2
+    level = lie(points, z, steps) + corner
+    vertices = np.dstack([points, level]).reshape(-1, 3)
+    uvs = np.stack([u, v], axis=-1).reshape(-1, 2)
+    faces = [(j * (n + 1) + i, j * (n + 1) + i + 1, (j + 1) * (n + 1) + i + 1, (j + 1) * (n + 1) + i) for j in range(m) for i in range(n)]
+    return add(SMALL, make_mesh(vertices, faces, [uvs[k] for f in faces for k in f], True), material)
+
+
+def ream(matrix, thick):
+    """A squared-up stack of plain pages."""
+    part = box(SMALL, "paper", -0.105, -0.148, 0, 0.105, 0.148, thick, 0)
+    bm = bmesh.new()
+    bm.from_mesh(part.data)
+    for axis, length in ((0, 0.21), (1, 0.296)):
+        for k in range(1, round(length / 0.02)):
+            normal = Vector((axis == 0, axis == 1, 0))
+            bmesh.ops.bisect_plane(bm, geom=bm.verts[:] + bm.edges[:] + bm.faces[:], plane_co=normal * (k * length / round(length / 0.02) - length / 2), plane_no=normal)
+    bm.to_mesh(part.data)
+    bm.free()
+    part.data.transform(matrix)
 
 
 def paper_pile(position, count, turn, tops, seed=0):
     local = np.random.default_rng(seed)
     x, y, z = position
+    z += 0.0005
     for i in range(count):
         thick = local.uniform(0.004, 0.016)
-        spin = turn + local.normal(0, 9)
-        part = box(SMALL, "paper", -0.105, -0.148, 0, 0.105, 0.148, thick, 0)
-        part.data.transform(moved((x + local.normal(0, 0.010), y + local.normal(0, 0.010), z), spin))
+        ream(moved((x + local.normal(0, 0.006), y + local.normal(0, 0.006), z), turn + local.normal(0, 5)), thick)
         z += thick + 0.0004
     for i, name in enumerate(tops):
-        sheet(f"br_{name}", 0.21, 0.297, (x + local.normal(0, 0.025), y + local.normal(0, 0.025), z + 0.001 + i * 0.002), turn + local.normal(0, 14), 0.02, seed=seed + i)
-    return z
+        sheet(f"br_{name}", 0.21, 0.297, (x + local.normal(0, 0.012), y + local.normal(0, 0.012), z), turn + local.normal(0, 9), 0.010, seed=seed + i)
 
 
 def pail(position, turn=0, lid=True):
@@ -336,8 +400,8 @@ def sofa():
     for i in range(4):
         with adopted():
             shop.paper_roll((x1 - 0.50 + 0.12 * (i % 2), y0 + 0.17 + 0.12 * (i // 2), 0.49))
-    sheet("br_news", 0.29, 0.40, (x0 + 0.52, y0 + 0.20, 0.485), 24, 0.03, seed=3)
-    sheet("br_news", 0.29, 0.40, (x0 + 0.60, y0 + 0.14, 0.489), -8, 0.05, seed=4)
+    sheet("br_news", 0.29, 0.40, (x0 + 0.62, y0 + 0.05, 0.485), 24, 0.015, seed=3)
+    sheet("br_news", 0.29, 0.40, (x0 + 0.67, y0 + 0.03, 0.485), -8, 0.015, seed=4)
     takeaway((x0 + 0.92, y0 + 0.17, 0.472), 20)
 
 
@@ -393,34 +457,34 @@ def desk():
                     box(SOLID, "br_metal", side, y1 - 0.06, z + 0.01, side + 0.006, y1 - 0.05 + pull, z + 0.15, 0)
                 box(SOLID, "paper", a + 0.03, y1 - 0.06, z + 0.10, b - 0.03, y1 - 0.055 + pull, z + 0.14, 0.001)
                 for i in range(3):
-                    sheet(("br_bill_power", "br_receipt", "br_bill_meat")[i], 0.18, 0.12, ((a + b) / 2 - 0.05 + i * 0.05, y1 + 0.03, z + 0.150 + i * 0.012), 90 + i * 17, 0.03, (12 * i, "X"), seed=i + 20)
+                    sheet(("br_bill_power", "br_bill_meat", "br_receipt")[i], (0.21, 0.21, 0.08)[i], (0.297, 0.297, 0.20)[i], ((a + b) / 2 - 0.02 + i * 0.02, y1 + (0.075, 0.085, 0.055)[i], z + 0.170), (87, 94, 70)[i], 0.012, seed=i + 20)
         for x in (a + 0.03, b - 0.05):
             box(SOLID, "black", x, y0 + 0.05, 0, x + 0.02, y1 - 0.08, 0.05, 0)
 
     place("Television_01", (-2.60, 4.27, DESK_TOP), 158, 1.0, SMALL)
     monitor(moved((-2.60, 4.27, DESK_TOP), 158))
-    sheet("br_bill_meat", 0.21, 0.297, (-2.62, 4.27, DESK_TOP + 0.452), 40, 0.02, seed=30)
+    sheet("br_bill_meat", 0.21, 0.297, (-2.56, 4.30, DESK_TOP + 0.45), 40, 0.012, seed=30)
     with adopted():
-        shop.takeaway_boxes((-2.75, 4.20, DESK_TOP + 0.460), 2)
+        shop.takeaway_boxes((-2.64, 4.35, top_of(-2.64, 4.35, 0.09, DESK_TOP + 0.45)), 2)
 
-    paper_pile((-2.13, 4.15, DESK_TOP), 9, 8, ("bill_power", "bill_dunning"), 1)
-    paper_pile((-1.87, 4.17, DESK_TOP), 5, -12, ("bill_meat",), 2)
+    paper_pile((-2.095, 4.19, DESK_TOP), 9, 8, ("bill_power", "bill_dunning"), 1)
+    paper_pile((-1.812, 4.17, DESK_TOP), 5, -12, ("bill_meat",), 2)
     paper_pile((-2.10, 4.50, DESK_TOP), 2, 84, ("bill_dunning", "bill_power"), 3)
-    sheet("br_bill_meat", 0.21, 0.297, (-1.82, 4.49, DESK_TOP + 0.002), 17, 0.02, seed=31)
-    sheet("br_receipt", 0.08, 0.20, (-1.99, 4.60, DESK_TOP + 0.006), 40, 0.05, seed=32)
-    sheet("br_receipt", 0.08, 0.20, (-1.63, 4.55, DESK_TOP + 0.003), 105, 0.05, seed=33)
-    calculator((-1.80, 4.46, DESK_TOP + 0.012), -14)
+    sheet("br_bill_meat", 0.21, 0.297, (-1.82, 4.49, DESK_TOP), 17, 0.012, seed=31)
+    sheet("br_receipt", 0.08, 0.20, (-1.99, 4.60, DESK_TOP + 0.03), 40, 0.012, seed=32)
+    sheet("br_receipt", 0.08, 0.20, (-1.665, 4.575, DESK_TOP), 105, 0.012, seed=33)
+    calculator((-1.80, 4.46, top_of(-1.80, 4.46, 0.075, DESK_TOP)), -14)
     ashtray((-1.61, 4.41, DESK_TOP))
-    for x, y, r in ((-1.53, 4.60, 0.036), (-2.31, 4.55, 0.032), (-1.52, 4.27, 0.036)):
+    for x, y, r in ((-1.505, 4.60, 0.036), (-2.31, 4.55, 0.032), (-1.52, 4.27, 0.036)):
         mug((x, y, DESK_TOP), r)
     with adopted():
-        shop.drinks_can("can_cola", (-1.74, 4.30, DESK_TOP), 30)
+        shop.drinks_can("can_cola", (-1.635, 4.262, DESK_TOP), 30)
         shop.ayran_cup((-2.36, 4.41, DESK_TOP), 200)
-        wc.crumple((-1.97, 4.40, DESK_TOP + 0.03), 0.032)
+        wc.crumple((-1.99, 4.42, top_of(-1.99, 4.42, 0.04, DESK_TOP) + 0.040), 0.032)
     for i in range(7):
         a = TAU * i / 7
-        tube(SMALL, ("br_blue", "red_paint", "black", "yellow")[i % 4], [(-1.70, 4.07, DESK_TOP + 0.01), (-1.70 + 0.028 * math.cos(a), 4.07 + 0.028 * math.sin(a), DESK_TOP + 0.15)], 0.0038, 8)
-    lathe(SMALL, "br_metal", [(0, 0.002), (0.034, 0.002), (0.036, 0.09), (0.033, 0.09), (0.032, 0.01), (0, 0.01)], (-1.70, 4.07, DESK_TOP), 24)
+        tube(SMALL, ("br_blue", "red_paint", "black", "yellow")[i % 4], [(-1.655, 4.06, DESK_TOP + 0.01), (-1.655 + 0.028 * math.cos(a), 4.06 + 0.028 * math.sin(a), DESK_TOP + 0.15)], 0.0038, 8)
+    lathe(SMALL, "br_metal", [(0, 0.002), (0.034, 0.002), (0.036, 0.09), (0.033, 0.09), (0.032, 0.01), (0, 0.01)], (-1.655, 4.06, DESK_TOP), 24)
     desk_lamp()
     place("dining_chair_02", (*CHAIR, 0), 24, 1.0, SMALL)
     jacket()
@@ -440,11 +504,12 @@ def monitor(matrix):
 
 def desk_lamp():
     x, y, z = -1.53, 4.10, DESK_TOP
-    lathe(SMALL, "br_orange", [(0, 0), (0.075, 0), (0.078, 0.006), (0.07, 0.018), (0.012, 0.024), (0, 0.024)], (x, y, z), 32)
+    lathe(SMALL, "br_orange", [(0.075, 0.0006), (0.078, 0.006), (0.076, 0.012), (0.070, 0.018), *((0.070 - 0.0072 * k, 0.018 + 0.00075 * k) for k in range(1, 9)), (0.006, 0.024), (0, 0.024)], (x, y, z), 32)
     elbow, head = (x + 0.03, y - 0.05, z + 0.32), (x - 0.18, y + 0.10, z + 0.46)
     for offset in (-0.012, 0.012):
-        tube(SMALL, "br_orange", [(x + offset, y, z + 0.02), (elbow[0] + offset, elbow[1], elbow[2])], 0.005, 8)
-        tube(SMALL, "br_orange", [(elbow[0] + offset, elbow[1], elbow[2]), (head[0] + offset, head[1], head[2])], 0.005, 8)
+        joints = [Vector((x + offset, y, z + 0.02)), Vector((elbow[0] + offset, elbow[1], elbow[2])), Vector((head[0] + offset, head[1], head[2]))]
+        for a, b in zip(joints, joints[1:]):
+            tube(SMALL, "br_orange", [a.lerp(b, k / 24) for k in range(25)], 0.005, 8)
     aim = (-0.25, 0.10, -1)
     turn = Matrix.Translation(Vector(head)) @ (-Vector(aim)).to_track_quat("Z", "Y").to_matrix().to_4x4()
     shade = [(0.020, 0.03), (0.030, 0.02), (0.045, -0.02), (0.082, -0.085), (0.080, -0.085), (0.042, -0.02), (0.018, 0.012), (0, 0.012)]
@@ -486,25 +551,68 @@ def mug(position, r):
     tube(SMALL, "ceramic", [(x + r + 0.022 * math.sin(t), y, z + 0.046 + 0.026 * math.cos(t)) for t in np.linspace(0.1, math.pi - 0.1, 12)], 0.0045, 8)
 
 
+def backrest(z):
+    """Middle and half depth of the chair back at this height, in the chair's own frame."""
+    heights = (0.45, 0.55, 0.65, 0.75, 0.80, 0.86, 0.92, 0.975)
+    return np.interp(z, heights, (0.155, 0.163, 0.178, 0.200, 0.218, 0.260, 0.268, 0.275)), np.interp(z, heights, (0.045, 0.045, 0.047, 0.050, 0.054, 0.072, 0.066, 0.045))
+
+
 def jacket():
-    """Slung over the chair back."""
-    n, m = 26, 30
-    x, y = CHAIR
-    matrix = moved((x, y, 0), 24)
-    vertices, uvs = [], []
-    for j in range(m + 1):
-        t = 2 * j / m - 1
-        for i in range(n + 1):
-            u = 2 * i / n - 1
-            drop = max(0, abs(t) - 0.09)
-            side = 1 if t > 0 else -1
-            fold = 0.016 * math.sin(u * 9 + side) * min(1, drop * 3) + 0.008 * math.sin(u * 21 + t * 6)
-            depth = 0.285 + side * (min(abs(t) / 0.09, 1) * 0.050 + fold + 0.03 * drop)
-            width = 0.235 + 0.03 * drop + 0.012 * math.sin(t * 7)
-            vertices.append(matrix @ Vector((u * width, depth, 0.990 - drop * (0.55 + 0.06 * math.sin(u * 5)) - 0.012 * u * u)))
-            uvs.append((i / n * 8, j / m * 14))
-    faces = [(j * (n + 1) + i, j * (n + 1) + i + 1, (j + 1) * (n + 1) + i + 1, (j + 1) * (n + 1) + i) for j in range(m) for i in range(n)]
-    add(SMALL, make_mesh(vertices, faces, [uvs[k] for f in faces for k in f], True), "br_denim")
+    """A work jacket bunched up and slung over the chair back."""
+    matrix = moved((*CHAIR, 0), 24)
+    front = [(backrest(z)[0] - backrest(z)[1] - 0.009, z) for z in np.linspace(0.60, 0.89, 16)]
+    over = [(0.271 - 0.073 * math.cos(t), 0.918 + 0.063 * math.sin(t)) for t in np.linspace(0, math.pi, 22)]
+    behind = [(0.344 - 0.006 * k, z) for k, z in zip(np.linspace(0, 1, 20), np.linspace(0.90, 0.47, 20))]
+    bundle(matrix, front + over + behind, -0.02, (0.108, 0.084, 0.124), 0.054, 3)
+
+
+def bundle(matrix, path, middle, widths, thick, seed):
+    """Cloth gathered into a thick strip along a path of (y, z), flat towards the chair and creased lengthwise on the outside."""
+    local = np.random.default_rng(seed)
+    creases = [(local.uniform(2.0, 6.0), local.uniform(0, TAU), local.uniform(1.5, 5), local.uniform(0.3, 0.8)) for _ in range(4)]
+    walked = np.cumsum([0] + [math.dist(a, b) for a, b in zip(path, path[1:])])
+    even = np.linspace(0, walked[-1], 180)
+    smooth = [np.interp(even, walked, [point[k] for point in path]) for k in (0, 1)]
+    for _ in range(12):
+        for values in smooth:
+            values[1:-1] = (values[:-2] + 2 * values[1:-1] + values[2:]) / 4
+    line = [Vector((0, y, z)) for y, z in zip(*smooth)]
+    runs = np.cumsum([0] + [(b - a).length for a, b in zip(line, line[1:])])
+    rows, columns = max(24, round(runs[-1] / 0.011)), 97
+    points, uvs = [], []
+
+    def ring(at, shrink, sink):
+        k = min(int(np.searchsorted(runs, at, side="right")) - 1, len(line) - 2)
+        centre = line[k].lerp(line[k + 1], (at - runs[k]) / (runs[k + 1] - runs[k]))
+        ahead = (line[min(k + 3, len(line) - 1)] - line[max(k - 2, 0)]).normalized()
+        out = Vector((0, -ahead.z, ahead.y))
+        share = at / runs[-1]
+        wide = np.interp(share, (0, 0.45, 1), widths) * (1 + 0.07 * math.sin(at * 17 + seed))
+        drift = middle + 0.016 * math.sin(at * 6 + seed)
+        for i in range(columns):
+            a = TAU * i / (columns - 1)
+            c, s = math.cos(a), math.sin(a)
+            across = math.copysign(abs(c) ** 0.75, c)
+            height = max(0, s) ** 0.55
+            crease = sum(1 - abs(math.sin(across * k + phase + swing * math.sin(at * bend + phase))) ** 0.7 for k, phase, bend, swing in creases) / len(creases)
+            level = height * thick * (0.30 + 1.75 * crease)
+            uneven = 0.016 * math.sin(across * 3.1 + seed) + 0.005 * math.sin(across * 8 + 1)
+            hem = ahead * uneven * (share ** 8 - (1 - share) ** 8)
+            inner = thick * 0.2
+            points.append(matrix @ (centre + Vector((drift + across * wide * shrink * (0.90 + 0.20 * crease), 0, 0)) + out * (inner + (level - inner) * shrink) + hem + ahead * sink))
+            uvs.append((i / (columns - 1) * 0.6 / 0.25, at / 0.25))
+
+    ring(0, 0.05, 0.05)
+    ring(0, 0.80, 0.03)
+    ring(0, 0.93, 0.002)
+    for at in np.linspace(0, runs[-1], rows):
+        ring(at, 1, 0)
+    ring(runs[-1], 0.93, -0.002)
+    ring(runs[-1], 0.80, -0.03)
+    ring(runs[-1], 0.05, -0.05)
+    rows += 6
+    faces = [(j * columns + i, (j + 1) * columns + i, (j + 1) * columns + i + 1, j * columns + i + 1) for j in range(rows - 1) for i in range(columns - 1)]
+    add(SMALL, make_mesh(points, faces, [uvs[k] for f in faces for k in f], True), "br_denim")
 
 
 def desk_wall():
@@ -534,7 +642,7 @@ def desk_wall():
         binder((x + wide / 2, Y0 + 0.02 + local.uniform(0, 0.03), z), wide, int(local.integers(0, 8)), leaning)
         x += wide + (0.004 if not leaning else 0.006)
     binder((-1.66, Y0 + 0.14, z), 0.08, 3, 90)
-    paper_pile((-1.60, Y0 + 0.14, z + 0.085), 3, 86, ("bill_meat",), 6)
+    paper_pile((-1.60, Y0 + 0.155, z + 0.085), 3, 86, ("bill_meat",), 6)
 
 
 def binder(position, wide, label, lean):
@@ -564,7 +672,7 @@ def freezer():
     pail((-0.62, 5.03, top), 180, False)
     for dx, dy in ((0.02, 0.01), (-0.03, 0.03), (0.03, -0.04)):
         tube(SMALL, "chrome", [(-0.62 + dx, 5.03 + dy, top + 0.04), (-0.62 + dx * 3.2, 5.03 + dy * 2.6, top + 0.42)], 0.005, 8)
-    sheet("br_news", 0.29, 0.40, (-0.36, 5.10, top + 0.003), 70, 0.03, seed=40)
+    sheet("br_news", 0.22, 0.30, (-0.32, 5.04, top), 90, 0.015, seed=40)
     tray = (-0.47, 5.34, top)
     lathe(SMALL, "chrome", [(0, 0.004), (0.15, 0.004), (0.162, 0.018), (0.165, 0.017), (0.153, 0.0), (0, 0.0)], tray, 48)
     teapot((tray[0] + 0.03, tray[1] + 0.02, top + 0.005))
@@ -651,7 +759,7 @@ def hanging(material, x, top, half, length, seed, depth):
         for i in range(n + 1):
             u = 2 * i / n - 1
             bulge = (1 - u * u) ** 0.6 * (depth * (0.55 + 0.45 * v) + 0.016 * math.sin(u * 11 + seed) * min(1, v * 4) + 0.008 * math.sin(u * 23 + v * 5 + seed))
-            vertices.append((x + u * width, Y1 - 0.004 - bulge, top - 0.005 - v * length - 0.02 * math.sin(u * 4 + seed) * v))
+            vertices.append((x + u * width, Y1 - 0.026 - bulge, top - 0.005 - v * length - 0.02 * math.sin(u * 4 + seed) * v))
             uvs.append((i / n * 6, v * 12))
     faces = [(j * (n + 1) + i + 1, j * (n + 1) + i, (j + 1) * (n + 1) + i, (j + 1) * (n + 1) + i + 1) for j in range(m) for i in range(n)]
     add(SMALL, make_mesh(vertices, faces, [uvs[k] for f in faces for k in f], True), material)
@@ -662,20 +770,19 @@ def floor_mess():
         slab("cardboard", (w, d, 0.005), moved(position, turn))
         for offset in (-d / 6, d / 5):
             slab("br_wood", (w, 0.003, 0.0004), moved(position, turn) @ Matrix.Translation((0, offset, 0.005)))
-    sheets = (("bill_power", -2.33, 5.24, 50), ("receipt", -1.12, 5.72, 20), ("news", -0.98, 5.05, 115), ("bill_dunning", -1.42, 4.86, -30), ("receipt", -0.62, 5.72, 80), ("receipt", -2.35, 4.86, 140), ("bill_meat", -1.08, 6.18, 12))
+    sheets = (("bill_power", -2.33, 5.24, 50), ("receipt", -1.12, 5.72, 20), ("news", -1.07, 5.05, 115), ("bill_dunning", -1.42, 4.86, -30), ("receipt", -0.62, 5.72, 80), ("receipt", -2.62, 4.99, 140), ("bill_meat", -0.80, 6.16, 12))
     for i, (name, x, y, turn) in enumerate(sheets):
         w, h = {"receipt": (0.08, 0.20), "news": (0.29, 0.40)}.get(name, (0.21, 0.297))
-        sheet(f"br_{name}", w, h, (x, y, 0.002 if i != 3 else 0.014), turn, 0.03, seed=50 + i)
+        sheet(f"br_{name}", w, h, (x, y, 0), turn, 0.015, seed=50 + i)
     with adopted():
-        for x, y, r in ((-2.42, 5.06, 0.036), (-1.52, 4.76, 0.030), (-0.93, 5.55, 0.034), (-2.05, 5.72, 0.036), (-1.28, 4.62, 0.034), (-0.90, 6.35, 0.026), (-2.24, 5.52, 0.030)):
-            wc.crumple((x, y, r * 0.8), r)
+        for x, y, r in ((-2.42, 5.06, 0.036), (-1.50, 4.80, 0.030), (-0.93, 5.55, 0.034), (-2.05, 5.72, 0.036), (-1.38, 4.62, 0.034), (-0.90, 6.35, 0.026), (-2.24, 5.52, 0.030)):
+            wc.crumple((x, y, top_of(x, y, r, 0) + r * 1.05), r)
     carton("box_napkins", (0.42, 0.36, 0.28), (-1.12, 4.72, 0.185), 38, (92, "X"), True)
     local = np.random.default_rng(21)
     for i in range(22):
         a, reach = math.radians(38 + local.normal(-55, 28)), local.uniform(0.18, 0.55)
         x, y = -1.20 + reach * math.cos(a) * 0.55, 4.86 + reach * 0.75
-        folded = box(SMALL, "paper", -0.082, -0.082, 0, 0.082, 0.082, 0.0035, 0.0008)
-        folded.data.transform(moved((x, y, 0.003 + i * 0.0016), local.uniform(0, 90)))
+        sheet("paper", 0.164, 0.164, (x, y, 0), local.uniform(0, 90), 0.006, seed=70 + i)
     for x, y, turn, name in ((-1.86, 5.44, 0.4, "cola"), (-0.96, 5.72, 2.1, "orange"), (-2.18, 5.62, 4.4, "eistee")):
         with adopted():
             first = len(kit.groups["vtx"])
