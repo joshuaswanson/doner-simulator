@@ -9,7 +9,8 @@ const HANG_HEIGHT = 0.315;
 const CARRIED = new THREE.Vector3(0.20, -0.15, -0.42);
 const FLAKE_VOLUME = 1.4;
 const MOST_FLAKES_PER_SECOND = 16;
-const STRIPS = { most: 3, apart: 0.28, starved: 0.2, shortest: 0.055, longest: 0.080 };
+const GUARD_RADIUS = 0.062;
+const STRIPS = { most: 3, apart: 0.28, starved: 0.2, shortest: 0.055, longest: 0.080, clearOfNeck: [0.016, 0.031, 0.045] };
 
 function pickBox(size, centre) {
   const box = new THREE.Mesh(new THREE.BoxGeometry(...size));
@@ -172,28 +173,27 @@ export class Slicer {
     const up = handle.negate();
     const side = new THREE.Vector3().crossVectors(up, normal);
     this.goal.quaternion.setFromRotationMatrix(this.basis.makeBasis(side, up, normal));
-    this.contactFrame = { outward, normal, up, height };
+    const free = right.addScaledVector(outward, -right.dot(outward)).setY(0).normalize().negate();
+    this.contactFrame = { outward, normal, up, height, free };
   }
 
   cut({ surface, angle }, dt, time) {
-    const { outward, height } = this.contactFrame;
+    const { outward, height, free } = this.contactFrame;
     const removed = surface.shave(angle, height, time);
     this.volume = Math.min(this.volume + removed, 40);
     this.allowance = Math.min(this.allowance + dt * MOST_FLAKES_PER_SECOND, 2);
-    const drag = new THREE.Vector3(outward.z, 0, -outward.x).multiplyScalar(Math.sign(surface.speed));
-    this.growStrips({ surface, outward, drag, removed }, dt, time);
+    this.growStrips({ surface, outward, free, removed }, dt, time);
     while (this.volume > FLAKE_VOLUME && this.allowance >= 1) {
       this.volume -= FLAKE_VOLUME * (0.7 + Math.random() * 0.7);
       this.allowance -= 1;
-      const point = this.goal.position.clone().addScaledVector(drag, (Math.random() - 0.3) * BLADE_RADIUS);
-      point.y -= BLADE_RADIUS * (0.55 + Math.random() * 0.5);
-      this.flakes.spawn(surface, point, outward, drag);
+      const aside = THREE.MathUtils.lerp(STRIPS.clearOfNeck[0], STRIPS.clearOfNeck[2], Math.random());
+      this.flakes.spawn(surface, this.belowGuard(aside, 0.018 + Math.random() * 0.012), outward, free);
     }
     return removed;
   }
 
   /** Meat that keeps feeding the blade peels off in strips, each hanging on until it is too long or the cut ends. */
-  growStrips({ surface, outward, drag, removed }, dt, time) {
+  growStrips({ surface, outward, free, removed }, dt, time) {
     this.sinceStrip += dt;
     this.unfed = removed ? 0 : (this.unfed ?? 0) + dt;
     this.breakOff(({ piece, limit }) => piece.surface !== surface || piece.length >= limit || this.unfed > STRIPS.starved);
@@ -215,17 +215,23 @@ export class Slicer {
       const growth = this.unfed ? 0 : speed * dt;
       piece.length += growth;
       this.volume = Math.max(0, this.volume - (growth / PIECE_LENGTH) * FLAKE_VOLUME);
-      const anchor = this.goal.position.clone().addScaledVector(outward, 0.005).addScaledVector(drag, (slot - 1) * BLADE_RADIUS * 0.55);
-      anchor.y -= BLADE_RADIUS * (slot === 1 ? 0.95 : 0.78);
-      this.flakes.hang(piece, anchor, outward, Math.sin(time * 9 + phase) * 0.10);
-      Object.assign(strip, { outward, drag });
+      this.flakes.hang(piece, this.belowGuard(STRIPS.clearOfNeck[slot], 0), outward, free, 0.05 + Math.sin(time * 9 + phase) * 0.04);
+      Object.assign(strip, { outward, free });
     }
+  }
+
+  /** A point under the wire guard on the side the handle leaves open. */
+  belowGuard(aside, lower) {
+    const { outward, free } = this.contactFrame;
+    const point = this.tool.position.clone().addScaledVector(outward, 0.001).addScaledVector(free, aside);
+    point.y -= Math.sqrt(GUARD_RADIUS ** 2 - aside ** 2) + lower;
+    return point;
   }
 
   breakOff(done) {
     this.strips = this.strips.filter((strip) => {
-      if (!strip.drag || !done(strip)) return true;
-      this.flakes.drop(strip.piece, strip.outward, strip.drag, 5);
+      if (!strip.free || !done(strip)) return true;
+      this.flakes.drop(strip.piece, strip.outward, strip.free, 5);
       return false;
     });
   }

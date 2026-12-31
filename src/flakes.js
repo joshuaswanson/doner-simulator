@@ -157,25 +157,24 @@ export class Flakes {
     return piece;
   }
 
-  spawn(surface, point, outward, drag) {
+  spawn(surface, point, outward, aside) {
     const size = 0.65 + Math.random() * 0.60;
     const piece = this.add(surface, point.clone().addScaledVector(outward, 0.006), outward, { size, length: PIECE_LENGTH * size });
     piece.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), outward).multiply(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), Math.PI / 2 + (Math.random() - 0.5)));
-    this.drop(piece, outward, drag, 11);
+    this.drop(piece, outward, aside, 11);
   }
 
-  drop(piece, outward, drag, tumble) {
+  drop(piece, outward, aside, tumble) {
     piece.hanging = false;
-    piece.velocity.copy(outward).multiplyScalar(0.03 + Math.random() * 0.13).addScaledVector(drag, (Math.random() - 0.3) * 0.16).setY(-0.10 - Math.random() * 0.25);
+    piece.velocity.copy(outward).multiplyScalar(0.03 + Math.random() * 0.13).addScaledVector(aside, Math.random() * 0.14).setY(-0.10 - Math.random() * 0.25);
     piece.spin.set(Math.random() - 0.5, Math.random() - 0.5, Math.random() - 0.5).multiplyScalar(tumble);
   }
 
   /** Lets a strip dangle from the blade, curling away from the meat as it lengthens. */
-  hang(piece, anchor, outward, sway) {
-    const side = new THREE.Vector3(outward.z, 0, -outward.x);
-    const along = new THREE.Vector3(0, -1, 0).addScaledVector(outward, 0.18 + piece.length * 3).addScaledVector(side, sway).normalize();
+  hang(piece, anchor, outward, side, sway) {
+    const along = new THREE.Vector3(0, -1, 0).addScaledVector(outward, 0.06 + piece.length * 2).addScaledVector(side, sway).normalize();
     const away = outward.clone().addScaledVector(along, -outward.dot(along)).normalize();
-    piece.quaternion.setFromRotationMatrix(this.matrix.makeBasis(along, away, side.crossVectors(along, away)));
+    piece.quaternion.setFromRotationMatrix(this.matrix.makeBasis(along, away, new THREE.Vector3().crossVectors(along, away)));
     piece.position.copy(anchor).addScaledVector(along, piece.length / 2);
   }
 
