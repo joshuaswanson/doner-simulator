@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { liftedShader, liftedUniforms } from './lifted.js';
 import { volume, volumeLight } from './lightvolume.js';
 import { meatShader } from './meat.js';
 import { powderShader, powderUniforms } from './powder.js';
@@ -72,7 +73,16 @@ export const boxProjection = /* glsl */ `
 
 const lightSources = {
   shell: 'vec3 baked = texture2D( lightMap, vLightMapUv ).rgb;',
+  uncovered: 'vec3 baked = mix( texture2D( lightMap, vLightMapUv ).rgb, texture2D( bareLight, vLightMapUv ).rgb, liftedAt( vWorld ) );',
   vertex: `vec3 baked = vBaked * vBaked * ${VERTEX_LIGHT_RANGE}.0;`,
+  neighbour: /* glsl */ `
+    float cleared = liftedAt( vWorld );
+    vec3 reachingIt = vec3( 0.0 );
+    if ( cleared > 0.0 ) {
+      vec3 facingWorld = transformDirectionByInverseViewMatrix( normal, viewMatrix );
+      reachingIt = cleared * volumeLight( vWorld + facingWorld * 0.02, facingWorld );
+    }
+    vec3 baked = max( vBaked * vBaked * ${VERTEX_LIGHT_RANGE}.0, reachingIt );`,
   volume: `vec3 facingWorld = transformDirectionByInverseViewMatrix( normal, viewMatrix );
     vec3 baked = volumeLight( vWorld + facingWorld * 0.02, facingWorld );`,
   spit: /* glsl */ `
@@ -82,11 +92,14 @@ const lightSources = {
     baked = mix( baked, vec3( dot( baked, vec3( 0.3, 0.55, 0.15 ) ) ) * vec3( 1.12, 1.0, 0.86 ), 0.62 ) * 1.15;`,
 };
 
-export function useBakedLight(material, kind, { spit, mirrored = false, setting = 'shop', shade = '' } = {}) {
+export function useBakedLight(material, kind, { spit, bare, mirrored = false, setting = 'shop', shade = '' } = {}) {
+  const besideLoose = kind === 'vertex' && setting !== 'street';
+  const source = bare ? 'uncovered' : besideLoose ? 'neighbour' : kind;
   material.envMapIntensity = 1;
   material.onBeforeCompile = (shader) => {
     Object.assign(shader.uniforms, settings[setting].constants, probes, { staffMap: settings[setting].probe });
-    if (kind === 'volume') Object.assign(shader.uniforms, volume);
+    if (kind === 'volume' || besideLoose) Object.assign(shader.uniforms, volume);
+    if (bare || besideLoose) Object.assign(shader.uniforms, liftedUniforms, { bareLight: { value: bare ?? null } });
     if (spit) Object.assign(shader.uniforms, spit);
 
     shader.vertexShader = shader.vertexShader
@@ -119,10 +132,12 @@ export function useBakedLight(material, kind, { spit, mirrored = false, setting 
         ${kind === 'spit' ? 'uniform sampler2D spitLight; uniform vec3 spitAxis; uniform float spitHeight;' : ''}
         ${mirrored ? 'uniform sampler2D mirror; uniform mat4 mirrorMatrix;' : ''}
         uniform samplerCube staffMap;
-        ${kind === 'volume' ? volumeLight : ''}
+        ${kind === 'volume' || besideLoose ? volumeLight : ''}
+        ${bare || besideLoose ? liftedShader : ''}
+        ${bare ? 'uniform sampler2D bareLight;' : ''}
         ${boxProjection}`)
       .replace('#include <lights_fragment_maps>', /* glsl */ `
-        ${lightSources[kind]}
+        ${lightSources[source]}
         ${shade}
         vec3 upView = normalize( ( viewMatrix * vec4( 0.0, 1.0, 0.0, 0.0 ) ).xyz );
         float relief = clamp( dot( normal - nonPerturbedNormal, upView ) * 1.1, - 0.55, 0.7 );
@@ -158,7 +173,7 @@ export function useBakedLight(material, kind, { spit, mirrored = false, setting 
           radiance += mix( reflected * openness, baked * 1.25, scatter )${kind === 'spit' ? ' * ( 1.0 + 1.7 * juice )' : ''};
         #endif`);
   };
-  material.customProgramCacheKey = () => `${kind}-${mirrored}`;
+  material.customProgramCacheKey = () => `${source}-${mirrored}`;
   return material;
 }
 

@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { SPITS } from './room.js';
+import { BASIN } from './sink.js';
 
 const CELL = 0.05;
 const LOW = { x: -4.4, z: -10.7 };
@@ -75,7 +76,7 @@ export class Solids {
         if (i % 4096 === 0) yield;
       }
       const index = mesh.geometry.index.array.slice();
-      this.parts.push({ first, points, index, ignored: this.ignored.get(mesh) });
+      this.parts.push({ mesh, first, points, index, ignored: this.ignored.get(mesh) });
       first += index.length / 3;
     }
     this.starts = new Uint32Array(COLUMNS * ROWS + 1);
@@ -106,22 +107,6 @@ export class Solids {
     }
   }
 
-  /** Every fixed triangle that reaches over this patch of floor, once each. */
-  *near(x0, z0, x1, z1) {
-    const [c0, r0, c1, r1] = [this.column(x0), this.row(z0), this.column(x1), this.row(z1)];
-    const seen = new Set();
-    for (let row = r0; row <= r1; row++) {
-      for (let column = c0; column <= c1; column++) {
-        const cell = row * COLUMNS + column;
-        for (let i = this.starts[cell]; i < this.starts[cell + 1]; i++) {
-          if (seen.has(this.members[i])) continue;
-          seen.add(this.members[i]);
-          yield this.corners(this.members[i]);
-        }
-      }
-    }
-  }
-
   *inCell(cell) {
     for (let i = this.starts[cell]; i < this.starts[cell + 1]; i++) yield this.corners(this.members[i]);
   }
@@ -143,8 +128,8 @@ export class Solids {
     return this.triangle;
   }
 
-  /** The first fixed surface along the ray, or null. */
-  hit(ray, far) {
+  /** The first fixed surface along the ray, or null; the worktop is whole over the sink unless it may be looked through. */
+  hit(ray, far, throughSink = false) {
     const { origin, direction } = ray;
     let [column, row] = [this.column(origin.x), this.row(origin.z)];
     const [stepX, stepZ] = [Math.sign(direction.x), Math.sign(direction.z)];
@@ -157,6 +142,7 @@ export class Solids {
       const leaving = Math.min(nextX, nextZ);
       for (const { a, b, c } of this.inCell(row * COLUMNS + column)) {
         if (!ray.intersectTriangle(a, b, c, false, point)) continue;
+        if (throughSink && overBasin(point)) continue;
         const distance = point.distanceTo(origin);
         if (distance < far && (!best || distance < best.distance)) best = { distance, point: point.clone(), normal: THREE.Triangle.getNormal(a, b, c, new THREE.Vector3()) };
       }
@@ -233,6 +219,11 @@ export class Solids {
     }
     return null;
   }
+}
+
+function overBasin({ x, y, z }) {
+  const { centre, half } = BASIN;
+  return Math.abs(x - centre.x) < half.x && Math.abs(z - centre.z) < half.z && y > 0.70 && y < centre.y + 0.002;
 }
 
 const DOWN = new THREE.Vector3(0, -1, 0);

@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { LOAF, LoafBatch } from './bread.js';
 import { BreadKnife } from './breadknife.js';
+import { drawBack } from './inhand.js';
 import { Oven, slotCentre } from './oven.js';
 import { directlyOver } from './pointing.js';
 import { Steam } from './steam.js';
@@ -39,15 +40,15 @@ function pickBox(size, centre) {
 
 /** Everything done with bread: taking it from a pile, toasting it in the oven, and slicing it open on the board. */
 export class Kitchen {
-  constructor({ scene, camera, model, ovenParts, solids, player, ambience, rightHandBusy, handTaken }) {
-    Object.assign(this, { camera, solids, ambience, rightHandBusy, handTaken });
+  constructor({ scene, camera, model, ovenParts, solids, physics, ambience, rightHandBusy, handTaken }) {
+    Object.assign(this, { camera, solids, physics, ambience, rightHandBusy, handTaken });
     this.steam = new Steam(scene);
     this.oven = new Oven(scene, ovenParts, ambience, this.steam);
     this.knife = new BreadKnife(scene, camera, model, ambience);
     const stocked = COLUMNS.reduce((sum, { full }) => sum + full, 0);
     this.batch = new LoafBatch(scene, model, stocked + SPARE);
     this.spare = [...this.batch.loaves];
-    this.tumble = new Tumble({ solids, player, ambience, loaves: this.batch.loaves });
+    this.tumble = new Tumble({ physics, discard: (loaf) => this.discard(loaf), knocked: (loaf) => this.knockedAway(loaf) });
     this.columns = COLUMNS.map((column) => ({
       ...column, loaves: [],
       box: pickBox([0.19, 1, 0.19], new THREE.Vector3(column.x, column.y, column.z)),
@@ -81,6 +82,26 @@ export class Kitchen {
     this.arrange(column);
   }
 
+  /** A loaf that is hit leaves its pile or the board. */
+  knockedAway(loaf) {
+    if (this.onBoard === loaf) this.onBoard = null;
+    const column = this.columns.find(({ loaves }) => loaves.includes(loaf));
+    if (!column) return;
+    column.loaves.splice(column.loaves.indexOf(loaf), 1);
+    this.arrange(column);
+  }
+
+  /** Whatever has come to rest in its place can be hit there. */
+  settlePlaced() {
+    for (const loaf of [...this.columns.flatMap(({ loaves }) => loaves), ...(this.onBoard ? [this.onBoard] : [])]) {
+      if (!loaf.route && loaf.position.distanceTo(loaf.goal.position) < 0.001) this.tumble.place(loaf);
+    }
+  }
+
+  roomFor({ x, y, z }) {
+    return !this.physics.ready || this.physics.free(this.tumble.kind, new THREE.Vector3(x, y + 0.003, z), new THREE.Quaternion());
+  }
+
   arrange(column) {
     column.loaves.forEach((loaf, level) => {
       loaf.below = 1;
@@ -99,12 +120,12 @@ export class Kitchen {
     this.frustum.setFromProjectionMatrix(new THREE.Matrix4().multiplyMatrices(this.camera.projectionMatrix, this.camera.matrixWorldInverse));
     for (const column of empty) {
       const seen = this.frustum.intersectsSphere(new THREE.Sphere(new THREE.Vector3(column.x, column.y + 0.08, column.z), 0.25));
-      if (!seen) this.stock(column);
+      if (!seen && this.roomFor(column)) this.stock(column);
     }
   }
 
-  hold(loaf) {
-    this.tumble.take(loaf);
+  hold(loaf, quietly) {
+    this.tumble.take(loaf, quietly);
     this.hand = loaf;
     Object.assign(loaf, { support: null, route: null, above: 0, below: 0, gapeGoal: loaf.slit >= 1 ? 0.44 : 0 });
     this.ambience.pat(loaf.position, 0.6);
@@ -120,7 +141,7 @@ export class Kitchen {
 
   columnTarget(column) {
     if (!this.hand && !this.handTaken() && column.loaves.length) {
-      return { loaf: column.loaves.at(-1), act: () => { this.hold(column.loaves.pop()); this.arrange(column); } };
+      return { loaf: column.loaves.at(-1), act: () => { this.hold(column.loaves.pop(), true); this.arrange(column); } };
     }
     if (this.hand?.raw && column.loaves.length < 6) {
       return { loaf: column.loaves.at(-1), act: () => {
@@ -194,16 +215,18 @@ export class Kitchen {
   strayUnder(ray) {
     if (this.hand || this.handTaken() || !this.solids.ready) return null;
     const found = this.loafOn(ray, this.tumble.lying);
-    if (!found || found.distance > TOSS_REACH || this.solids.hit(ray, found.distance - 0.03)) return null;
+    if (!found || found.distance > TOSS_REACH || this.solids.hit(ray, found.distance - 0.03, true)) return null;
+    const before = this.physics.hit(ray, found.distance - 0.03);
+    if (before && before.thing !== found.loaf) return null;
     return { loaf: found.loaf, distance: found.distance, act: () => this.hold(found.loaf) };
   }
 
   /** Wherever the ray leads, the loaf in the hand can be let go there. */
   dropUnder(ray) {
-    if (!this.hand || !this.solids.ready) return null;
-    const fixed = this.solids.hit(ray, TOSS_REACH);
+    if (!this.hand || !this.physics.ready) return null;
+    const fixed = this.physics.surface(ray, TOSS_REACH);
     const other = this.loafOn(ray);
-    const spit = this.tumble.spitOn(ray, fixed?.distance ?? TOSS_REACH);
+    const spit = this.physics.spitOn(ray, fixed?.distance ?? TOSS_REACH);
     if (spit && !(other?.distance < spit.distance)) return this.tossing(spit.distance, ray.at(spit.distance - LET_GO.side, new THREE.Vector3()), 0.3);
     const onLoaf = other && other.distance < (fixed?.distance ?? TOSS_REACH);
     if (!onLoaf && !fixed) return null;
@@ -211,7 +234,7 @@ export class Kitchen {
     const over = point.clone();
     if (onLoaf) over.y = other.loaf.position.y + LOAF.height;
     else if (Math.abs(fixed.normal.y) < 0.7) over.addScaledVector(fixed.normal, (fixed.normal.dot(ray.direction) > 0 ? -1 : 1) * LET_GO.side);
-    over.y += this.tumble.overWater(over) ? LET_GO.water : over.y < FLOOR ? LET_GO.floor : LET_GO.surface;
+    over.y += this.physics.overWater(over) ? LET_GO.water : over.y < FLOOR ? LET_GO.floor : LET_GO.surface;
     return this.tossing(distance, over, point.y < FLOOR ? 2.5 : 0.3);
   }
 
@@ -232,7 +255,7 @@ export class Kitchen {
       [this.boxes.board, () => this.boardTarget()],
       [this.boxes.oven, () => this.ovenTarget(ray)],
       [this.oven.doorBox, () => this.ovenTarget(ray)],
-      [this.knife.box, () => this.knifeTarget()],
+      ...(this.knife.loose?.lying ? [] : [[this.knife.box, () => this.knifeTarget()]]),
     ];
     if (this.onBoard) candidates.push([this.loafBox(new THREE.Vector3(BOARD.x, BOARD.y + LOAF.height / 2, BOARD.z)), () => this.boardTarget()]);
     let nearest = null;
@@ -270,6 +293,10 @@ export class Kitchen {
     this.spare.push(loaf);
   }
 
+  kindOf() {
+    return this.tumble.kind;
+  }
+
   release() {
     this.cutting = false;
   }
@@ -280,7 +307,7 @@ export class Kitchen {
       loaf.carried = loaf === this.hand;
     }
     this.oven.inviting = Boolean(hovered?.door && hovered.over);
-    this.knife.inviting = Boolean(hovered?.knife && hovered.over);
+    this.knife.inviting = Boolean((hovered?.knife && hovered.over) || hovered?.tool === this.knife);
     this.oven.update(dt, time);
 
     const loaf = this.cutting && this.onBoard;
@@ -300,6 +327,7 @@ export class Kitchen {
       this.aside = THREE.MathUtils.lerp(this.aside, this.rightHandBusy() ? 1 : 0, 1 - Math.exp(-9 * dt));
       goal.position.lerpVectors(HELD, HELD_ASIDE, this.aside);
       goal.position.x *= Math.min(1, this.camera.aspect * 0.80);
+      drawBack(goal.position, this.pull);
       goal.position.y += Math.sin(time * 1.4 + 1) * 0.002;
       goal.position.applyMatrix4(this.camera.matrixWorld);
       goal.quaternion.copy(HELD_TURN).premultiply(this.camera.quaternion);
@@ -313,8 +341,9 @@ export class Kitchen {
         this.steam.release(from, THREE.MathUtils.smoothstep(hot.toast, 1.6, 2.6) * 0.8, 0.020);
       }
     }
-    this.tumble.update(dt, (loaf) => this.discard(loaf));
+    this.tumble.update();
     this.batch.update(dt);
+    this.settlePlaced();
     this.steam.update(dt, time);
     this.restockUnseen();
   }

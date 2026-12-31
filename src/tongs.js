@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { LOAF } from './bread.js';
-import { carriedInFront } from './inhand.js';
+import { carriedInFront, drawBack } from './inhand.js';
 import { lightAt } from './lightvolume.js';
 import { PIECE_LENGTH } from './flakes.js';
 import { bend } from './limp.js';
@@ -65,8 +65,8 @@ const RESTING = pointing(REST.forward);
 
 /** Kitchen tongs that pick clumps of cut meat out of the pan and put them down anywhere. */
 export class Tongs {
-  constructor({ scene, camera, slicer, scraps, solids, ambience }) {
-    Object.assign(this, { camera, slicer, scraps, solids, ambience });
+  constructor({ scene, camera, slicer, scraps, solids, physics, ambience }) {
+    Object.assign(this, { camera, slicer, scraps, solids, physics, ambience });
     const steel = steelMaterial();
     const fittings = new THREE.MeshStandardMaterial({ color: 0xb9b9b6, metalness: 1, roughness: 0.22, side: THREE.DoubleSide });
     const grip = siliconeMaterial();
@@ -144,6 +144,13 @@ export class Tongs {
     this.ambience.clink(this.body.position, 0.8);
   }
 
+  /** Flings the clump away; the tongs stay in the hand. */
+  fling(velocity) {
+    this.scraps.fling(this.clump.map(({ piece }) => piece), velocity);
+    this.clump = [];
+    this.ambience.clink(this.body.position, 0.4);
+  }
+
   letFall() {
     this.scraps.release(this.clump.map(({ piece }) => piece));
     this.clump = [];
@@ -152,7 +159,7 @@ export class Tongs {
   under(ray) {
     this.caster.ray.copy(ray);
     const rest = this.caster.intersectObject(this.box)[0];
-    if (rest && rest.distance < REACH && !this.clump.length) return { distance: rest.distance, tongs: true, act: () => this.toggle() };
+    if (rest && !this.loose?.lying && rest.distance < REACH && !this.clump.length) return { distance: rest.distance, tongs: true, act: () => this.toggle() };
     if (!this.held || this.task || !this.solids.ready) return null;
     return this.clump.length ? this.dropUnder(ray) : this.meatUnder(ray);
   }
@@ -179,7 +186,7 @@ export class Tongs {
         return { distance: box.distance, meat: true, loaf, over: true, act: () => this.reach({ loaf, point: loaf.position.clone().add(new THREE.Vector3(0.085, 0.040, 0)) }) };
       }
     }
-    const fixed = this.solids.hit(ray, REACH);
+    const fixed = this.physics.surface(ray, REACH);
     const onBread = kitchen.loafOn(ray);
     if (onBread && onBread.distance < Math.min(REACH, fixed?.distance ?? Infinity)) {
       const point = onBread.point.clone().setY(onBread.loaf.position.y + LOAF.height + ABOVE.ground);
@@ -213,6 +220,7 @@ export class Tongs {
     const { goal, camera } = this;
     goal.position.copy(CARRIED);
     goal.position.x *= Math.min(1, camera.aspect * 0.85);
+    drawBack(goal.position, this.pull);
     goal.position.y += Math.sin(time * 1.4) * 0.002;
     goal.position.applyMatrix4(camera.matrixWorld);
     goal.quaternion.copy(pointing(CARRIED_FORWARD)).premultiply(camera.quaternion);
@@ -305,10 +313,11 @@ export class Tongs {
     const ease = 1 - Math.exp(-(this.held ? 15 : 9) * dt);
     body.position.lerp(goal.position, ease);
     body.quaternion.slerp(goal.quaternion, ease);
+    this.loose?.place();
     if (task) this.work(dt);
 
     const away = body.position.distanceTo(REST.position);
-    this.carried.value = !task && (this.held || away > 0.15) ? 1 : 0;
+    this.carried.value = !task && !this.loose?.lying && (this.held || away > 0.15) ? 1 : 0;
     const wanted = this.spreadWanted(hovered);
     this.spread = THREE.MathUtils.damp(this.spread, wanted, 22, dt);
     this.press(dt);
@@ -321,7 +330,7 @@ export class Tongs {
     }
     this.shadow.material.uniforms.strength.value = 0.6 * Math.exp(-away * 40);
     for (const loaf of this.scraps.kitchen.batch.loaves) loaf.offered = loaf === task?.loaf || (Boolean(hovered?.meat) && loaf === hovered.loaf);
-    this.glow = THREE.MathUtils.damp(this.glow, hovered?.tongs && !this.held ? 1 : 0, 10, dt);
+    this.glow = THREE.MathUtils.damp(this.glow, (hovered?.tongs && !this.held) || hovered?.tool === this ? 1 : 0, 10, dt);
     for (const material of this.materials) material.emissive.set(0xffc27a).multiplyScalar(this.glow * 0.045);
   }
 }

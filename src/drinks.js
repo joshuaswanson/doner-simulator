@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { CABINETS } from './fridges.js';
-import { carriedInFront } from './inhand.js';
+import { carriedInFront, drawBack } from './inhand.js';
 import { useBakedLight } from './materials.js';
 import { closureOf, OpeningDrink } from './opening.js';
 import { eachTriangle, hideTriangles } from './split.js';
@@ -19,9 +19,16 @@ const HELD_TURN = new THREE.Quaternion().setFromEuler(new THREE.Euler(0.16, 0.10
 const LOOK_AGAIN_SECONDS = 0.07;
 const CARRIED_LOW = 0.30;
 const WITHIN_NOTHING_ELSE = 50;
+const MASS = { can: 0.35, bottle: 0.55, cup: 0.27 };
+const WIDEST = 0.0375;
+const OUT_OF_PLACE = 0.02;
+const ABOVE = { ground: 0.012, water: 0.06, floor: 0.10 };
+const FLOOR = 0.3;
+const UPRIGHT = new THREE.Quaternion();
 
 const spotlight = { value: new THREE.Vector4() };
 const spotlightFrom = { value: 0 };
+const spotlightTurn = { value: new THREE.Matrix3() };
 
 /** Lets one drink at a time light up under the pointer. */
 export function highlightable(material) {
@@ -30,11 +37,11 @@ export function highlightable(material) {
   const key = material.customProgramCacheKey;
   material.onBeforeCompile = (shader, renderer) => {
     dress.call(material, shader, renderer);
-    Object.assign(shader.uniforms, { spotlight, spotlightFrom });
+    Object.assign(shader.uniforms, { spotlight, spotlightFrom, spotlightTurn });
     shader.fragmentShader = shader.fragmentShader
-      .replace('#include <common>', '#include <common>\nuniform vec4 spotlight; uniform float spotlightFrom;')
+      .replace('#include <common>', '#include <common>\nuniform vec4 spotlight; uniform float spotlightFrom; uniform mat3 spotlightTurn;')
       .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
-        vec3 fromBase = vWorld - spotlight.xyz;
+        vec3 fromBase = spotlightTurn * ( vWorld - spotlight.xyz );
         if ( length( fromBase.xz ) < 0.0385 && fromBase.y > spotlightFrom - 0.004 && fromBase.y < 0.24 ) totalEmissiveRadiance += vec3( 1.0, 0.50, 0.14 ) * spotlight.w * 0.07;`);
   };
   material.customProgramCacheKey = () => `${key.call(material)}-spotlit`;
@@ -84,15 +91,10 @@ function turnOf(shape) {
   return best.length() > 0.8 ? best.angle() - Math.PI : 0;
 }
 
-const shadowShader = {
-  vertexShader: 'varying vec2 vAt; void main() { vAt = position.xz; gl_Position = projectionMatrix * modelViewMatrix * vec4( position, 1.0 ); }',
-  fragmentShader: 'varying vec2 vAt; void main() { gl_FragColor = vec4( 0.0, 0.0, 0.0, 0.72 * ( 1.0 - smoothstep( 0.45, 1.0, length( vAt ) ) ) ); }',
-};
-
 /** The cans, bottles and cups in the fridges: each can be taken out, carried and set down on anything flat. */
 export class Drinks {
-  constructor({ scene, camera, shop, fridges, solids, player, ambience, droplets, steam, rightHandBusy, handTaken }) {
-    Object.assign(this, { camera, fridges, solids, player, ambience, droplets, steam, rightHandBusy, handTaken });
+  constructor({ scene, camera, shop, fridges, solids, physics, ambience, droplets, steam, rightHandBusy, handTaken }) {
+    Object.assign(this, { camera, fridges, solids, physics, ambience, droplets, steam, rightHandBusy, handTaken });
     this.opening = [];
     this.hand = null;
     this.aside = 0;
@@ -100,8 +102,6 @@ export class Drinks {
     this.missing = [];
     this.group = new THREE.Group();
     scene.add(this.group);
-    this.shadowMaterial = new THREE.ShaderMaterial({ ...shadowShader, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 });
-    this.shadowShape = new THREE.PlaneGeometry(2, 2).rotateX(-Math.PI / 2);
     this.frustum = new THREE.Frustum();
     this.cylinderHit = new THREE.Vector3();
     this.looked = { at: -1, ray: new THREE.Ray(), target: null };
@@ -138,7 +138,7 @@ export class Drinks {
     for (const slot of this.slots) {
       const name = slot.parts.map(({ mesh }) => mesh.material.name).find((each) => KIND.test(each));
       if (!name) continue;
-      slot.drink = { kind: name, home: slot, slot, position: slot.base };
+      slot.drink = { kind: name, home: slot, slot, position: slot.base.clone(), quaternion: new THREE.Quaternion() };
       if (!this.kinds[name] || detail(slot) > detail(this.kinds[name].model)) this.kinds[name] = { model: slot };
       slot.parts.forEach((part) => (part.corners = part.triangles.flatMap((t) => [0, 1, 2].map((i) => part.mesh.geometry.index.getX(t * 3 + i)))));
     }
@@ -159,7 +159,50 @@ export class Drinks {
       }
       kind.height = bounds.max.y;
       kind.radius = Math.max(bounds.max.x, bounds.max.z, -bounds.min.x, -bounds.min.z);
+      kind.solid = this.solidOf(kind);
     }
+  }
+
+  solidOf({ height, radius, closure }) {
+    const slim = Math.min(radius, WIDEST);
+    return {
+      cylinder: { radius: slim, height }, mass: MASS[closure.type], sound: 'clink', friction: 0.45, bounce: 0.25, shade: 1,
+      bounds: new THREE.Box3(new THREE.Vector3(-slim, 0, -slim), new THREE.Vector3(slim, height, slim)), radius: Math.hypot(slim, height / 2), across: slim, height,
+      moved: (drink) => this.adrift(drink),
+      lost: (drink) => {
+        this.physics.remove(drink);
+        this.discard(drink);
+      },
+      binned: (drink) => {
+        this.physics.remove(drink);
+        return this.fallingIn(drink);
+      },
+    };
+  }
+
+  kindOf(drink) {
+    return this.kinds[drink.kind].solid;
+  }
+
+  /** Gives every drink in the fridges its place among the other bodies. */
+  enlist() {
+    for (const { drink } of this.slots) if (drink) this.physics.add(drink, this.kindOf(drink));
+    this.enlisted = true;
+  }
+
+  adrift(drink) {
+    this.free(drink);
+    drink.resting = true;
+    if (drink.slot && drink.position.distanceTo(drink.slot.base) > OUT_OF_PLACE) {
+      drink.slot.drink = null;
+      drink.slot = null;
+    }
+    this.show(drink);
+  }
+
+  show({ body, position, quaternion }) {
+    body.position.copy(position);
+    body.quaternion.copy(quaternion);
   }
 
   /** Turns a drink that is still part of the shop's model into one that can move. */
@@ -174,12 +217,9 @@ export class Drinks {
       mesh.position.y = height;
       drink.body.add(mesh);
     }
-    drink.shadow = new THREE.Mesh(this.shadowShape, this.shadowMaterial);
-    drink.position = drink.home.base.clone();
-    drink.quaternion = new THREE.Quaternion();
-    drink.goal = { position: drink.position.clone(), quaternion: new THREE.Quaternion() };
-    Object.assign(drink, { route: [], support: drink.position.y, stiffness: 12, resting: true, thrown: false });
-    this.group.add(drink.body, drink.shadow);
+    drink.goal = { position: drink.position.clone(), quaternion: drink.quaternion.clone() };
+    Object.assign(drink, { route: [], stiffness: 12, resting: true, thrown: false });
+    this.group.add(drink.body);
     this.loose.push(drink);
   }
 
@@ -190,11 +230,15 @@ export class Drinks {
       mesh.geometry.index.needsUpdate = true;
     });
     if (drink.body) {
-      this.group.remove(drink.body, drink.shadow);
+      this.group.remove(drink.body);
       this.loose.splice(this.loose.indexOf(drink), 1);
     }
-    Object.assign(drink, { body: null, shadow: null, position: drink.home.base, slot: drink.home, resting: true, thrown: false, opened: false });
+    drink.position.copy(drink.home.base);
+    drink.quaternion.identity();
+    Object.assign(drink, { body: null, slot: drink.home, resting: true, thrown: false, opened: false });
     drink.home.drink = drink;
+    this.physics.remove(drink, true);
+    this.physics.add(drink, this.kindOf(drink));
   }
 
   dress(drink, look) {
@@ -203,13 +247,13 @@ export class Drinks {
   }
 
   take(drink) {
+    this.physics.remove(drink, Boolean(drink.slot));
     this.free(drink);
-    this.unblock(drink);
     if (drink.slot) {
       drink.route = [drink.position.clone().setZ(DOORWAY).add(new THREE.Vector3(0, 0.012, 0))];
       drink.slot.drink = null;
     }
-    Object.assign(drink, { slot: null, support: null, resting: false, stiffness: 14 });
+    Object.assign(drink, { slot: null, resting: false, stiffness: 14 });
     this.dress(drink, 'carried');
     this.hand = drink;
     this.looked.at = -1;
@@ -234,7 +278,6 @@ export class Drinks {
   setDown(position, route) {
     const drink = this.letGo();
     drink.route = [route];
-    drink.support = position.y;
     drink.goal.position.copy(position);
     const facing = Math.atan2(this.camera.position.x - position.x, this.camera.position.z - position.z);
     drink.goal.quaternion.setFromAxisAngle(new THREE.Vector3(0, 1, 0), facing);
@@ -250,28 +293,20 @@ export class Drinks {
 
   /** Gives up what is in the hand to be thrown away. */
   handOver() {
-    const drink = this.letGo();
-    drink.thrown = true;
+    return this.fallingIn(this.letGo());
+  }
+
+  fallingIn(drink) {
+    Object.assign(drink, { thrown: true, resting: false, route: [], stiffness: 12 });
     drink.goal.quaternion.setFromEuler(new THREE.Euler(1.2, 0, 0.3));
-    return { thing: drink, gone: () => {
-      this.group.remove(drink.body, drink.shadow);
-      this.loose.splice(this.loose.indexOf(drink), 1);
-      drink.body = null;
-      this.missing.push(drink);
-    } };
+    return { thing: drink, gone: () => this.discard(drink) };
   }
 
-  /** Keeps feet out of a drink that stands on the floor. */
-  block(drink) {
-    if (drink.support > 0.3 || drink.slot) return;
-    drink.barrier = { x: drink.goal.position.x, z: drink.goal.position.z, dx: 1, dz: 0, length: 0, thickness: this.kinds[drink.kind].radius };
-    this.player.barriers.push(drink.barrier);
-  }
-
-  unblock(drink) {
-    if (!drink.barrier) return;
-    this.player.barriers.splice(this.player.barriers.indexOf(drink.barrier), 1);
-    drink.barrier = null;
+  discard(drink) {
+    this.group.remove(drink.body);
+    this.loose.splice(this.loose.indexOf(drink), 1);
+    drink.body = null;
+    this.missing.push(drink);
   }
 
   lane(slot) {
@@ -298,7 +333,14 @@ export class Drinks {
     return nearest;
   }
 
-  meet({ origin, direction }, drink) {
+  /** The ray as it runs in the drink's own space, upright round its foot. */
+  beside(ray, { position, quaternion }) {
+    const upright = quaternion.clone().invert();
+    return new THREE.Ray(ray.origin.clone().sub(position).applyQuaternion(upright).add(position), ray.direction.clone().applyQuaternion(upright));
+  }
+
+  meet(ray, drink) {
+    const { origin, direction } = this.beside(ray, drink);
     const { radius, height } = this.kinds[drink.kind];
     const [x, y, z] = [origin.x - drink.position.x, origin.y - drink.position.y, origin.z - drink.position.z];
     const a = direction.x ** 2 + direction.z ** 2;
@@ -326,10 +368,12 @@ export class Drinks {
   drinkUnder(ray) {
     const found = this.handTaken() ? null : this.pointed(ray);
     if (!found) return null;
-    if (this.solids.ready && this.solids.hit(ray, found.distance - 0.01)) return null;
+    if (this.solids.ready && this.solids.hit(ray, found.distance - 0.01, true)) return null;
+    const before = this.physics.hit(ray, found.distance - 0.012);
+    if (before && before.thing !== found.drink) return null;
     const drink = found.drink.slot ? this.lane(found.drink.slot).find((slot) => slot.drink).drink : found.drink;
     const { from } = this.kinds[drink.kind].closure;
-    const onLid = !drink.slot && !drink.opened && ray.origin.y + ray.direction.y * found.distance - drink.position.y > from - 0.004;
+    const onLid = !drink.slot && !drink.opened && this.beside(ray, drink).at(found.distance, new THREE.Vector3()).y - drink.position.y > from - 0.004;
     return { drink, from: onLid ? from : 0, distance: found.distance, act: () => (onLid ? this.open(drink) : this.take(drink)) };
   }
 
@@ -337,15 +381,13 @@ export class Drinks {
   holdingUnder(ray) {
     if (this.hand.opened) return this.placeUnder(ray);
     const act = () => this.open(this.hand);
-    const upright = this.hand.quaternion.clone().invert();
-    const seen = new THREE.Ray(ray.origin.clone().sub(this.hand.position).applyQuaternion(upright).add(this.hand.position), ray.direction.clone().applyQuaternion(upright));
-    const distance = this.meet(seen, this.hand);
+    const distance = this.meet(ray, this.hand);
     return Number.isFinite(distance) ? { distance, act } : this.placeUnder(ray) ?? { distance: WITHIN_NOTHING_ELSE, act };
   }
 
   placeUnder(ray) {
-    if (!this.solids.ready) return null;
-    const fixed = this.solids.hit(ray, REACH);
+    if (!this.physics.ready) return null;
+    const fixed = this.physics.surface(ray, REACH, this.hand);
     const drink = this.pointed(ray);
     const onDrink = drink && drink.distance < (fixed?.distance ?? Infinity);
     if (!onDrink && !fixed) return null;
@@ -356,13 +398,23 @@ export class Drinks {
     const { radius, height } = this.kinds[this.hand.kind];
     const others = this.loose.flatMap((other) => {
       if (other === this.hand || other.slot || other.thrown) return [];
-      const { x, y, z } = other.goal.position;
+      const { x, y, z } = other.position;
       const size = this.kinds[other.kind];
       return { x, z, wide: size.radius * 0.7, deep: size.radius * 0.7, low: y, high: y + size.height };
     });
     const at = onDrink ? { point: drink.drink.position, normal: new THREE.Vector3(0, 1, 0) } : fixed;
     const spot = this.solids.spotNear(at, ray, radius, height, others);
-    return spot && { distance, act: () => this.setDown(spot, spot.clone().add(new THREE.Vector3(0, 0.07, 0))) };
+    if (spot && this.physics.free(this.kindOf(this.hand), spot.clone().setY(spot.y + 0.003), UPRIGHT)) return { distance, act: () => this.setDown(spot, spot.clone().add(new THREE.Vector3(0, 0.07, 0))) };
+    const over = point.clone();
+    if (Math.abs(fixed?.normal.y ?? 1) < 0.7) over.addScaledVector(fixed.normal, (fixed.normal.dot(ray.direction) > 0 ? -1 : 1) * (radius + 0.012));
+    over.y += this.physics.overWater(point) ? ABOVE.water : point.y < FLOOR ? ABOVE.floor : ABOVE.ground;
+    return { distance, drops: true, act: () => this.drop(over) };
+  }
+
+  /** Lets go of what is held where it cannot stand. */
+  drop(point) {
+    const drink = this.setDown(point, point.clone().add(new THREE.Vector3(0, 0.05, 0)));
+    drink.dropped = true;
   }
 
   /** The free place nearest to where the shelf is pointed at that can be reached from the front. */
@@ -384,6 +436,7 @@ export class Drinks {
     const { height } = this.kinds[this.hand.kind];
     goal.position.lerpVectors(HELD, HELD_ASIDE, this.aside);
     goal.position.x *= Math.min(1, this.camera.aspect * 0.80);
+    drawBack(goal.position, this.pull);
     goal.position.y += Math.sin(time * 1.4 + 1) * 0.002 - Math.max(0, height - 0.12) * CARRIED_LOW;
     goal.position.applyMatrix4(this.camera.matrixWorld);
     goal.quaternion.copy(HELD_TURN).premultiply(this.camera.quaternion);
@@ -396,20 +449,21 @@ export class Drinks {
     drink.position.lerp(next, ease);
     drink.quaternion.slerp(drink.goal.quaternion, ease);
     if (drink.route.length && drink.position.distanceTo(next) < 0.025) drink.route.shift();
-    drink.body.position.copy(drink.position);
-    drink.body.quaternion.copy(drink.quaternion);
-    const drop = drink.support === null || drink.thrown ? 1 : drink.position.y - drink.support;
-    drink.shadow.visible = drop < 0.03;
-    if (drink.shadow.visible) {
-      drink.shadow.position.copy(drink.position).setY(drink.support + 0.0012);
-      drink.shadow.scale.setScalar(this.kinds[drink.kind].radius * 1.55);
-    }
-    if (drink.resting || drink === this.hand || drink.thrown || drink.route.length || drink.position.distanceTo(drink.goal.position) > 0.0015) return;
+    this.show(drink);
+    if (drink === this.hand || drink.thrown || drink.route.length || drink.position.distanceTo(drink.goal.position) > (drink.dropped ? 0.02 : 0.0015)) return;
     drink.resting = true;
-    drink.position.copy(drink.goal.position);
-    this.ambience.clink(drink.position, 1);
-    this.block(drink);
-    if (drink.slot === drink.home && !drink.opened) this.settleHome(drink);
+    if (drink.slot === drink.home && !drink.opened) {
+      this.ambience.clink(drink.position, 1);
+      this.settleHome(drink);
+      return;
+    }
+    if (!drink.dropped) {
+      drink.position.copy(drink.goal.position);
+      this.ambience.clink(drink.position, 1);
+    }
+    const spin = new THREE.Vector3().randomDirection().multiplyScalar(drink.dropped ? 1.2 : 0);
+    drink.dropped = false;
+    this.physics.add(drink, this.kindOf(drink), { velocity: new THREE.Vector3(), spin });
   }
 
   restockUnseen() {
@@ -423,6 +477,7 @@ export class Drinks {
 
   update(dt, time, hovered) {
     this.clock += dt;
+    if (this.physics.ready && !this.enlisted) this.enlist();
     if (this.hand) this.carry(dt, time);
     for (const drink of [...this.loose]) if (!drink.resting) this.move(drink, dt);
     const lit = hovered?.drink;
@@ -431,6 +486,7 @@ export class Drinks {
       spotlightFrom.value = hovered.from;
       const { x, y, z } = lit.position;
       spotlight.value.set(x, y, z, spotlight.value.w);
+      spotlightTurn.value.setFromMatrix4(new THREE.Matrix4().makeRotationFromQuaternion(lit.quaternion.clone().invert()));
     }
     this.lit = lit ?? this.lit;
     spotlight.value.w = THREE.MathUtils.damp(spotlight.value.w, lit ? 1 : 0, 10, dt);

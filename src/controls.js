@@ -4,11 +4,13 @@ const TAP_SLOP = 12;
 const TOUCH_LOOK = 2.1;
 const PAD_RADIUS = 46;
 const CENTRE = new THREE.Vector2();
+const SWIPE_MEMORY_MS = 90;
 
 /** Routes mouse and any number of fingers to looking, walking and whatever is within reach. */
 export class Controls {
-  constructor({ element, player, slicer, kitchen, extinguisher, tongs, places, pad, reticle }) {
-    Object.assign(this, { element, player, slicer, kitchen, extinguisher, tongs, places, pad, reticle });
+  constructor({ element, player, slicer, kitchen, extinguisher, tongs, thrower, places, pad, reticle }) {
+    Object.assign(this, { element, player, slicer, kitchen, extinguisher, tongs, thrower, places, pad, reticle });
+    this.pending = null;
     this.fingers = new Map();
     this.knob = pad.firstElementChild;
     this.hovered = null;
@@ -18,7 +20,7 @@ export class Controls {
     element.addEventListener('pointerdown', (event) => (event.pointerType === 'mouse' ? this.mouseDown(event) : this.fingerDown(event)));
     addEventListener('pointermove', (event) => (event.pointerType === 'mouse' ? this.mouseMove(event) : this.fingerMove(event)));
     for (const name of ['pointerup', 'pointercancel']) {
-      addEventListener(name, (event) => (event.pointerType === 'mouse' ? this.release() : this.fingerUp(event, name === 'pointerup')));
+      addEventListener(name, (event) => (event.pointerType === 'mouse' ? this.mouseUp() : this.fingerUp(event, name === 'pointerup')));
     }
     pad.addEventListener('pointerdown', (event) => this.padDown(event));
     for (const name of ['contextmenu', 'gesturestart', 'dblclick']) addEventListener(name, (event) => event.preventDefault());
@@ -48,6 +50,12 @@ export class Controls {
     return this.slicer.pressing || this.kitchen.cutting || this.extinguisher.spraying;
   }
 
+  /** The shaver and the extinguisher do their own work while the button is held. */
+  get atWork() {
+    const { holding } = this.thrower;
+    return Boolean(holding?.tool) && (holding.owner === this.slicer || holding.owner === this.extinguisher);
+  }
+
   aim(pointer) {
     this.slicer.aim.copy(pointer);
     this.kitchen.aim.copy(pointer);
@@ -60,18 +68,43 @@ export class Controls {
     this.extinguisher.release();
   }
 
+  /** With something in the hands a tap uses or puts it down, while holding on winds up for a throw. */
   mouseDown(event) {
-    if (event.button !== 0) return;
+    if (event.button !== 0 && event.button !== 2) return;
     const pointer = this.locked ? CENTRE : this.toScreen(event);
+    if (event.button === 2) {
+      if (this.thrower.begin(pointer)) this.pending = { alwaysThrows: true };
+      return;
+    }
     const target = this.under(pointer);
-    target?.act?.();
-    target?.press?.(pointer);
-    if (this.locked && !target) this.slicer.press(pointer);
+    if (!target?.press && !this.atWork && this.thrower.begin(pointer)) this.pending = { target };
+    else {
+      target?.act?.();
+      target?.press?.(pointer);
+      if (this.locked && !target) this.slicer.press(pointer);
+    }
     if (!this.locked) this.element.requestPointerLock()?.catch?.(() => {});
+  }
+
+  mouseUp() {
+    this.release();
+    this.letFly();
+  }
+
+  letFly() {
+    const { pending, thrower } = this;
+    this.pending = null;
+    if (!pending) return;
+    if (pending.alwaysThrows || !thrower.tapped) thrower.release();
+    else {
+      thrower.cancel();
+      pending.target?.act?.();
+    }
   }
 
   mouseMove(event) {
     this.mouse.copy(this.toScreen(event));
+    if (this.pending && !this.locked) this.thrower.pointer.copy(this.mouse);
     if (!this.locked) {
       if (this.working) this.aim(this.mouse);
       else if (event.buttons & 1) this.player.look(-event.movementX, -event.movementY);
@@ -90,8 +123,12 @@ export class Controls {
     event.preventDefault();
     const target = this.under(this.toScreen(event));
     const pressing = target?.press && ![...this.fingers.values()].some(({ role }) => role === 'press');
-    this.fingers.set(event.pointerId, { role: pressing ? 'press' : 'look', target, x: event.clientX, y: event.clientY, travelled: 0 });
-    if (pressing) target.press(this.toScreen(event));
+    const at = this.toScreen(event);
+    const alone = !this.pending;
+    const gripped = !pressing && alone && this.thrower.grips(this.slicer.castFrom(at).clone());
+    this.fingers.set(event.pointerId, { role: pressing ? 'press' : gripped ? 'grip' : 'look', target, x: event.clientX, y: event.clientY, travelled: 0, trail: [] });
+    if (pressing) target.press(at);
+    else if (alone && !this.atWork && this.thrower.begin(at)) this.pending = { target, finger: event.pointerId };
   }
 
   padDown(event) {
@@ -116,11 +153,16 @@ export class Controls {
       this.player.stick.set((dx / (length || 1)) * strength, (-dy / (length || 1)) * strength);
       return;
     }
+    finger.trail = [...finger.trail, { y: event.clientY, at: event.timeStamp }].filter(({ at }) => event.timeStamp - at < SWIPE_MEMORY_MS);
     if (finger.role === 'press') this.aim(this.toScreen(event));
-    else this.player.look(-dx * TOUCH_LOOK, -dy * TOUCH_LOOK);
+    else if (finger.role === 'look') this.player.look(-dx * TOUCH_LOOK, -dy * TOUCH_LOOK);
     finger.travelled += Math.hypot(dx, dy);
     finger.x = event.clientX;
     finger.y = event.clientY;
+    if (this.pending?.finger === event.pointerId && finger.travelled > TAP_SLOP) {
+      this.pending = null;
+      this.thrower.cancel();
+    }
   }
 
   fingerUp(event, completed) {
@@ -132,7 +174,18 @@ export class Controls {
       this.knob.style.transform = '';
       this.pad.classList.remove('active');
     } else if (finger.role === 'press') this.release();
+    else if (this.pending?.finger === event.pointerId) {
+      if (completed) this.letFly();
+      this.pending = null;
+      this.thrower.cancel();
+    } else if (completed && finger.role === 'grip') this.thrower.flick(this.swipe(finger, event));
     else if (completed && finger.travelled < TAP_SLOP) finger.target?.act?.();
+  }
+
+  /** How fast a finger was going upwards when it left the screen, in screen heights a second. */
+  swipe({ trail }, { clientY, timeStamp }) {
+    const [first] = trail;
+    return first && timeStamp > first.at ? ((first.y - clientY) / innerHeight / (timeStamp - first.at)) * 1000 : 0;
   }
 
   update() {

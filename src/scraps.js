@@ -27,8 +27,10 @@ const flatOn = (normal, loose) => {
 
 /** Cut meat that has left the pan: on the floor, afloat, in the sink or tucked into bread. */
 export class Scraps {
-  constructor({ flakes, surfaces, solids, kitchen, sink, pools, ambience }) {
-    Object.assign(this, { flakes, surfaces, solids, kitchen, sink, pools, ambience });
+  constructor({ flakes, surfaces, solids, physics, kitchen, sink, pools, ambience }) {
+    Object.assign(this, { flakes, surfaces, solids, physics, kitchen, sink, pools, ambience });
+    this.flying = [];
+    this.onThings = [];
     this.falling = [];
     this.wet = [];
     this.inBread = [];
@@ -56,6 +58,47 @@ export class Scraps {
 
   hasRoom(loaf) {
     return loaf.slit >= 1 && loaf.filled * PORTION + CLUMP / 2 < MOST_IN_BREAD;
+  }
+
+  /** Throws pieces: they fly apart a little and fall from wherever they hit something. */
+  fling(pieces, velocity) {
+    for (const piece of pieces) {
+      if (piece.gone) continue;
+      this.flakes.show(piece, false);
+      this.flakes.slacken(piece);
+      this.flying.push({
+        piece, velocity: velocity.clone().addScaledVector(new THREE.Vector3().randomDirection(), velocity.length() * 0.10 * Math.random()),
+        axis: new THREE.Vector3().randomDirection(), spin: 3 + Math.random() * 9,
+      });
+    }
+  }
+
+  fly({ piece, velocity, axis, spin }, dt) {
+    const from = piece.position.clone();
+    velocity.y -= GRAVITY * dt;
+    const step = velocity.clone().multiplyScalar(dt);
+    const far = step.length();
+    const ray = new THREE.Ray(from, step.clone().divideScalar(far || 1));
+    const hits = [this.solids.hit(ray, far, true), this.physics.hit(ray, far), this.physics.spitOn(ray, far)].filter(Boolean);
+    this.at.copy(from).add(step);
+    const { centre, half } = BASIN;
+    const { x, y, z } = this.at;
+    const intoBasin = y < centre.y && from.y >= centre.y && Math.abs(x - centre.x) < half.x && Math.abs(z - centre.z) < half.z;
+    const pool = this.pools.find((each) => this.swims(each, x, z) && y < each.level() && from.y >= each.level());
+    const ends = hits.length || intoBasin || pool || y < -1;
+    if (hits.length) this.at.copy(from).addScaledVector(ray.direction, Math.min(...hits.map(({ distance }) => distance)) - 0.015);
+    else if (intoBasin || pool) this.at.copy(from);
+    this.flakes.place(piece, this.at, this.turn.setFromAxisAngle(axis, spin * dt).multiply(piece.quaternion));
+    if (ends) this.release([piece]);
+    return !ends;
+  }
+
+  /** Meat on something that is taken away or knocked over falls off it. */
+  shakeOff() {
+    const shaken = this.onThings.filter(({ thing, from }) => thing.position.distanceTo(from) > 0.004);
+    if (!shaken.length) return;
+    this.onThings = this.onThings.filter((each) => !shaken.includes(each));
+    this.release(shaken.map(({ piece }) => piece).filter((piece) => !piece.held && !piece.gone));
   }
 
   /** Lets go of pieces in mid-air. */
@@ -100,18 +143,24 @@ export class Scraps {
     let from = y;
     let found = null;
     for (let i = 0; i < 14; i++) {
-      const hit = this.solids.under(x, from, z, FARTHEST_FALL);
+      const hit = this.under(x, from, z);
       if (!hit) break;
       found = hit;
       const pool = this.pools.find((each) => this.swims(each, x, z) && each.level() > hit.point.y - 0.004);
       if (pool) return { point: new THREE.Vector3(x, pool.level(), z), normal: UP, pool };
       if (hit.normal.y > STEEP) break;
-      const down = Math.hypot(hit.normal.x, hit.normal.z);
+      const down = Math.hypot(hit.normal.x, hit.normal.z) || 1;
       x += (hit.normal.x / down) * 0.016;
       z += (hit.normal.z / down) * 0.016;
       from = hit.point.y + 0.012;
     }
     return found && this.onTop(found);
+  }
+
+  under(x, y, z) {
+    const fixed = this.solids.under(x, y, z, FARTHEST_FALL);
+    const loose = this.physics.hit(new THREE.Ray(new THREE.Vector3(x, y, z), new THREE.Vector3(0, -1, 0)), fixed?.distance ?? FARTHEST_FALL);
+    return loose?.distance > 0 && !this.kitchen.batch.loaves.includes(loose.thing) ? loose : fixed;
   }
 
   topOf({ position, quaternion, gape }, x, z) {
@@ -198,6 +247,9 @@ export class Scraps {
   }
 
   update(dt, time) {
+    this.flying = this.flying.filter((each) => !each.piece.gone && this.fly(each, dt));
+    this.shakeOff();
+    this.onThings = this.onThings.filter(({ piece }) => !piece.held && !piece.gone);
     this.falling = this.falling.filter((each) => !each.piece.gone && !each.piece.held && this.fall(each, dt));
     this.wet = this.wet.filter((each) => !each.piece.gone && this.drift(each, dt, time));
     this.follow(dt);
@@ -230,6 +282,7 @@ export class Scraps {
     this.flakes.place(piece, this.at.lerp(landing.point, ease), this.turn.copy(piece.quaternion).slerp(each.end, ease));
     if (each.settle < 0.3) return true;
     piece.heap = landing.heap;
+    if (landing.thing) this.onThings.push({ piece, thing: landing.thing, from: landing.thing.position.clone() });
     const pool = landing.pool ?? this.pools.find((other) => this.swims(other, landing.point.x, landing.point.z) && Math.abs(landing.point.y - 0.77) < 0.08);
     if (pool || landing.basin) this.wet.push({ piece, pool, basin: landing.basin, floor: landing.pool ? -Infinity : landing.point.y, ground: landing.ground, phase: Math.random() * 6 });
     return false;

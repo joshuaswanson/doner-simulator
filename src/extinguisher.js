@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { FullScreenQuad } from 'three/addons/postprocessing/Pass.js';
 import { lightAt } from './lightvolume.js';
-import { carriedInFront } from './inhand.js';
+import { carriedInFront, drawBack } from './inhand.js';
 import { useBakedLight } from './materials.js';
 import { directlyOver } from './pointing.js';
 import { settle, uploadPowder } from './powder.js';
@@ -145,7 +145,7 @@ export class Extinguisher {
   under(ray) {
     this.caster.ray.copy(ray);
     const hook = this.caster.intersectObject(this.box)[0];
-    if (hook && hook.distance < REACH) return { distance: hook.distance, hook: true, over: !this.held && directlyOver(this.body, ray), act: () => this.toggle() };
+    if (hook && !this.loose?.lying && hook.distance < REACH) return { distance: hook.distance, hook: true, over: !this.held && directlyOver(this.body, ray), act: () => this.toggle() };
     return this.held ? { distance: Infinity, spray: true, press: (pointer) => this.press(pointer) } : null;
   }
 
@@ -171,6 +171,7 @@ export class Extinguisher {
     const shake = this.squeeze * 0.0025;
     const place = (offset, into) => {
       into.copy(offset);
+      drawBack(into, this.pull);
       into.x = into.x * narrow + Math.sin(time * 97) * shake;
       into.y += Math.sin(time * 1.4) * 0.002 + Math.sin(time * 113) * shake;
       into.applyMatrix4(camera.matrixWorld);
@@ -303,10 +304,11 @@ export class Extinguisher {
     const ease = 1 - Math.exp(-(this.held ? 14 : 9) * dt);
     this.body.position.lerp(this.goal.position, ease);
     this.body.quaternion.slerp(this.goal.quaternion, ease);
+    this.loose?.place();
     const quick = 1 - Math.exp(-(this.held ? 18 : 10) * dt);
     this.nozzle.position.lerp(this.tip.position, quick);
     this.nozzle.quaternion.slerp(this.tip.quaternion, quick);
-    this.carried.value = this.held || this.body.position.distanceTo(REST) > 0.25 ? 1 : 0;
+    this.carried.value = !this.loose?.lying && (this.held || this.body.position.distanceTo(REST) > 0.25) ? 1 : 0;
     this.squeeze = THREE.MathUtils.lerp(this.squeeze, this.spraying ? 1 : 0, 1 - Math.exp(-24 * dt));
     this.lever.rotation.x = -this.squeeze * 0.19;
     if (this.held || this.body.position.distanceTo(REST) > 1e-4 || !this.settled) {
@@ -325,7 +327,7 @@ export class Extinguisher {
     this.ambience.spray(this.nozzle.position, this.squeeze);
     uploadPowder(dt);
 
-    this.glow = THREE.MathUtils.lerp(this.glow, hovered?.hook && hovered.over ? 1 : 0, 1 - Math.exp(-10 * dt));
+    this.glow = THREE.MathUtils.lerp(this.glow, (hovered?.hook && hovered.over) || hovered?.tool === this ? 1 : 0, 1 - Math.exp(-10 * dt));
     for (const material of this.materials) {
       material.emissive.set(0xffc27a);
       material.emissiveIntensity = this.glow * 0.10;

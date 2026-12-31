@@ -26,18 +26,23 @@ import { Kitchen } from './kitchen.js';
 import { useLightVolume, volume } from './lightvolume.js';
 import { lightNear } from './liquid.js';
 import { seeThrough } from './inhand.js';
+import { LooseTool } from './loosetool.js';
 import { FloorMirror } from './mirror.js';
 import { Pastimes } from './pastimes.js';
+import { Physics } from './physics.js';
 import { Player } from './player.js';
 import { dustable } from './powder.js';
 import { PROBE_BACKROOM, PROBE_CUSTOMER, PROBE_STAFF, PROBE_STREET, PROBE_WASHROOM, SPITS } from './room.js';
+import { isLoose, liftable, Props } from './props.js';
 import { Scraps } from './scraps.js';
+import { Shadows } from './shadows.js';
 import { KitchenSink, openWorktop } from './sink.js';
 import { Slicer } from './slicer.js';
 import { Ambience } from './sound.js';
 import { Solids } from './solids.js';
 import { Splash } from './splash.js';
 import { losesDeskLamp, losesNeon } from './switchable.js';
+import { Thrower } from './thrower.js';
 import { Tongs } from './tongs.js';
 import { Washroom } from './washroom.js';
 
@@ -80,7 +85,7 @@ function asGltfLightmap(texture) {
 }
 
 async function loadShop() {
-  const [gltf, shellLight, fixtureLight, streetLight, kalbLight, haehnchenLight, street, slicer, colliders, washroomLight, washroom, shapes, bread, backroomLight, backroom, extinguisher] = await Promise.all([
+  const [gltf, shellLight, fixtureLight, streetLight, kalbLight, haehnchenLight, street, slicer, colliders, washroomLight, washroom, shapes, bread, backroomLight, backroom, extinguisher, bareShell, bareFixtures, bareWashroom, bareBackroom, shopProps, washroomProps, backroomProps] = await Promise.all([
     load(models, `${ASSETS}/shop.glb`),
     loadLight('shell'),
     loadLight('fix'),
@@ -97,11 +102,15 @@ async function loadShop() {
     loadLight('backroom'),
     load(models, `${ASSETS}/backroom.glb`),
     load(models, `${COMMON}/extinguisher.glb`),
+    ...['shell', 'fix', 'wc', 'backroom'].map((name) => loadLight(`${name}_bare`)),
+    ...['shop', 'wc', 'backroom'].map((name) => load(json, `${COMMON}/props_${name}.json`)),
     load(binary, `${COMMON}/light_volume.bin`).then(useLightVolume),
   ]);
   const lightmaps = { shell: asGltfLightmap(shellLight), fix: asGltfLightmap(fixtureLight), street: asGltfLightmap(streetLight), wc: asGltfLightmap(washroomLight), back: asGltfLightmap(backroomLight) };
+  const bare = { shell: bareShell, fix: bareFixtures, wc: bareWashroom, back: bareBackroom };
+  const loose = { shop: shopProps, washroom: washroomProps, backroom: backroomProps };
   const spitLights = { spit_kalb: kalbLight, spit_haehnchen: haehnchenLight };
-  return { shop: gltf.scene, street: street.scene, slicer: slicer.scene, washroom: washroom.scene, bread: bread.scene, backroom: backroom.scene, extinguisher: extinguisher.scene, shapes, lightmaps, spitLights, colliders };
+  return { shop: gltf.scene, street: street.scene, slicer: slicer.scene, washroom: washroom.scene, bread: bread.scene, backroom: backroom.scene, extinguisher: extinguisher.scene, shapes, lightmaps, bare, loose, spitLights, colliders };
 }
 
 const GROUPS = /^(shell|fix|vtx|emit|glass|ovendoor|ovenglass|spit_\w+|street|streetvtx|streetemit|wc|wcvtx|wcemit|wcmirror|wcpump|wcflush(big|small)|door|back|backvtx|backemit|backdoor|backscreen|fridge(door|glass)(left|right)|(clock|back)(hour|minute|second))$/;
@@ -117,7 +126,7 @@ function sharpen(material) {
   }
 }
 
-function dressShop({ shop, lightmaps, spitLights }) {
+function dressShop({ shop, lightmaps, bare, spitLights }) {
   const dressed = { spits: [], burners: [], elements: [], unmirrored: [], glass: [], small: [], broadcast: null };
   const glass = glassMaterial();
   const meshes = [];
@@ -142,7 +151,7 @@ function dressShop({ shop, lightmaps, spitLights }) {
     if (group === 'shell' || group === 'fix') {
       material.lightMap = lightmaps[group];
       const isFloor = material.name === 'floor';
-      useBakedLight(material, 'shell', { mirrored: isFloor });
+      useBakedLight(material, 'shell', { mirrored: isFloor, bare: bare[group] });
       addGrime(material);
       dustable(material);
       if (!isFloor) losesNeon(material);
@@ -161,6 +170,7 @@ function dressShop({ shop, lightmaps, spitLights }) {
         addGrime(material, { moving: group !== 'vtx' });
         dustable(material);
         if (group === 'vtx') highlightable(material);
+        if (isLoose(mesh)) liftable(material, 'shop');
       }
     } else if (/glass/.test(group)) {
       dressed.glass.push(mesh);
@@ -224,7 +234,7 @@ function dressStreet({ street, lightmaps }) {
 const SHOP_TWINS = { wc_tile: 'walltile', wc_floor: 'floor', wc_plaster: 'plaster' };
 
 /** Lights a side room, borrowing textures the shop has already loaded. */
-function dressSideRoom({ room, lightmap, setting, shop }) {
+function dressSideRoom({ room, lightmap, bare, setting, shop }) {
   const dressed = { surfaces: [], fixtures: [], mirror: null };
   const shared = new Map();
   shop.traverse((node) => node.isMesh && shared.set(node.material.name, node.material));
@@ -242,7 +252,7 @@ function dressSideRoom({ room, lightmap, setting, shop }) {
       dressed.mirror = mesh;
     } else if (group === 'wc' || group === 'back') {
       material.lightMap = lightmap;
-      useBakedLight(material, 'shell', { setting });
+      useBakedLight(material, 'shell', { setting, bare });
       addGrime(material);
       dustable(material);
       if (group === 'back') losesDeskLamp(material);
@@ -255,6 +265,7 @@ function dressSideRoom({ room, lightmap, setting, shop }) {
       addGrime(material, { moving });
       dustable(material);
       if (group === 'backvtx') losesDeskLamp(material);
+      if (isLoose(mesh)) liftable(material, setting);
       if (material.name === 'paper') material.side = THREE.DoubleSide;
       if (!facesShop) dressed.surfaces.push(material);
       if (!moving) dressed.fixtures.push(mesh);
@@ -412,8 +423,8 @@ scene.add(assets.washroom);
 assets.washroom.updateMatrixWorld(true);
 scene.add(assets.backroom);
 assets.backroom.updateMatrixWorld(true);
-const washroomParts = dressSideRoom({ room: assets.washroom, lightmap: assets.lightmaps.wc, setting: 'washroom', shop: assets.shop });
-const backroomParts = dressSideRoom({ room: assets.backroom, lightmap: assets.lightmaps.back, setting: 'backroom', shop: assets.shop });
+const washroomParts = dressSideRoom({ room: assets.washroom, lightmap: assets.lightmaps.wc, bare: assets.bare.wc, setting: 'washroom', shop: assets.shop });
+const backroomParts = dressSideRoom({ room: assets.backroom, lightmap: assets.lightmaps.back, bare: assets.bare.back, setting: 'backroom', shop: assets.shop });
 captureProbes([...dressed.glass, ...dressed.spits.map(({ mesh }) => mesh)], street.surfaces, washroomParts.surfaces, backroomParts.surfaces);
 volume.washroomLight.value.setFromVector3(lightNear(washroomParts.fixtures, PROBE_WASHROOM, 1.5));
 volume.backroomLight.value.setFromVector3(lightNear(backroomParts.fixtures, PROBE_BACKROOM, 1.5));
@@ -434,15 +445,21 @@ const slicer = new Slicer({
   environment: probes.staffMap.value,
 });
 const solids = new Solids([assets.shop, assets.washroom, assets.backroom], dressed.spits);
+const physics = new Physics({ solids, player, ambience });
 const washroom = new Washroom({ scene, model: assets.washroom, shapes: assets.shapes, ambience, player, fixtures: washroomParts.fixtures, renderer });
 const backroom = new Backroom({ scene, model: assets.backroom, player, ambience });
 const fridges = new Fridges({ scene, shop: assets.shop, player, ambience });
 const clocks = [new Clock(assets.shop, 'clock', ambience), new Clock(assets.backroom, 'back', ambience)];
 const rightHandBusy = () => slicer.held || kitchen.knife.held || extinguisher.held || tongs.held;
-const kitchen = new Kitchen({ scene, camera, model: assets.bread, ovenParts: { door: assets.shop.getObjectByName('ovendoor'), glass: assets.shop.getObjectByName('ovenglass'), elements: dressed.elements }, solids, player, ambience, rightHandBusy, handTaken: () => drinks.hand });
+const kitchen = new Kitchen({ scene, camera, model: assets.bread, ovenParts: { door: assets.shop.getObjectByName('ovendoor'), glass: assets.shop.getObjectByName('ovenglass'), elements: dressed.elements }, solids, physics, ambience, rightHandBusy, handTaken: () => drinks.hand || props.hand });
 const sink = new KitchenSink({ scene, shop: assets.shop, ambience });
 const droplets = new Droplets(scene);
-const drinks = new Drinks({ scene, camera, shop: assets.shop, fridges, solids, player, ambience, droplets, steam: kitchen.steam, rightHandBusy, handTaken: () => kitchen.hand });
+const drinks = new Drinks({ scene, camera, shop: assets.shop, fridges, solids, physics, ambience, droplets, steam: kitchen.steam, rightHandBusy, handTaken: () => kitchen.hand || props.hand });
+const props = new Props({
+  scene, camera, solids, physics, rightHandBusy, handTaken: () => kitchen.hand || drinks.hand || tongs.clump.length,
+  emptyRightHand: () => putBack(...tools),
+  rooms: [['shop', assets.shop], ['washroom', assets.washroom], ['backroom', assets.backroom]].map(([name, model]) => ({ name, model, manifest: assets.loose[name] })),
+});
 
 const swinging = [washroom.door, backroom.door, ...fridges.doors].map(({ leaf }) => ({ node: leaf, bounds: new THREE.Box3().setFromObject(leaf), offset: new THREE.Vector3() }));
 const turning = dressed.spits.map(({ mesh }) => ({ node: mesh, bounds: new THREE.Box3().setFromBufferAttribute(mesh.geometry.getAttribute('position')).expandByScalar(0.01), offset: mesh.position.clone() }));
@@ -450,17 +467,26 @@ const extinguisher = new Extinguisher({ scene, camera, renderer, view, model: as
 
 const fryer = new Fryer({ shop: assets.shop, smallProps: dressed.small, camera, ambience, steam: kitchen.steam, droplets });
 const pastimes = new Pastimes({ scene, shop: assets.shop, backroom: assets.backroom, solids, ambience });
-const scraps = new Scraps({ flakes: slicer.flakes, surfaces, solids, kitchen, sink, ambience, pools: [...washroom.pools, ...fryer.pools] });
-Object.assign(kitchen.tumble, { scraps, drinks, spits: surfaces });
-const tongs = new Tongs({ scene, camera, slicer, scraps, solids, ambience });
-const bin = new Bin({ scene, ambience, hands: [tongs, kitchen, drinks] });
+const scraps = new Scraps({ flakes: slicer.flakes, surfaces, solids, physics, kitchen, sink, ambience, pools: [...washroom.pools, ...fryer.pools] });
+const tongs = new Tongs({ scene, camera, slicer, scraps, solids, physics, ambience });
+const smallProp = { get hand() { return props.small; }, handOver: () => props.handOver() };
+const bin = new Bin({ scene, ambience, physics, hands: [tongs, kitchen, drinks, smallProp] });
 tongs.bin = bin;
 const putBack = (...tools) => tools.forEach((tool) => tool.held && tool.toggle());
 const tools = [slicer, kitchen.knife, extinguisher, tongs];
 for (const tool of tools) tool.onTake = () => putBack(...tools.filter((other) => other !== tool));
-dressed.unmirrored.push(kitchen.batch.mesh, kitchen.batch.shadows, kitchen.steam.mesh, kitchen.knife.crumbs, extinguisher.cloud, sink.basin, droplets.mesh, slicer.flakes.shadows);
+const looseTools = [
+  { tool: slicer, node: slicer.tool, mass: 0.9, sound: 'clink' },
+  { tool: kitchen.knife, node: kitchen.knife.mesh, mass: 0.2, sound: 'clink' },
+  { tool: extinguisher, node: extinguisher.body, mass: 5, sound: 'thud' },
+  { tool: tongs, node: tongs.body, mass: 0.2, sound: 'clink' },
+].map((each) => new LooseTool({ ...each, physics, solids, clear: () => !tongs.clump.length && !(props.hand?.kind.radius > 0.17) }));
+const thrower = new Thrower({ camera, solids, physics, kitchen, drinks, props, tongs, tools, ambience });
+const shadows = new Shadows(scene, physics);
+dressed.unmirrored.push(shadows.mesh, kitchen.batch.mesh, kitchen.batch.shadows, kitchen.steam.mesh, kitchen.knife.crumbs, extinguisher.cloud, sink.basin, droplets.mesh, slicer.flakes.shadows);
 const controls = new Controls({
-  places: [washroom, backroom, fridges, sink, drinks, bin, fryer, pastimes],
+  places: [washroom, backroom, fridges, sink, drinks, bin, fryer, pastimes, props, thrower, ...looseTools],
+  thrower,
   kitchen,
   extinguisher,
   tongs,
@@ -487,6 +513,12 @@ function flicker(time) {
   return unsettled && Math.sin(time * 41) * Math.sin(time * 17.3) > 0.1 ? 0.35 : 1;
 }
 
+function gatherSolids() {
+  if (solids.ready) return;
+  solids.gather();
+  if (solids.ready) physics.build({ spits: surfaces, pools: scraps.pools, doors: [washroom.door, backroom.door, ...fridges.doors, { hinge: kitchen.oven.hinge, box: kitchen.oven.doorBox }] });
+}
+
 const timer = new THREE.Timer();
 
 function frame(now) {
@@ -509,7 +541,11 @@ function frame(now) {
   bin.update(dt, hovered);
   tongs.update(dt, time, hovered);
   scraps.update(dt, time);
-  solids.gather();
+  props.update(dt, time, hovered);
+  thrower.update(dt);
+  gatherSolids();
+  physics.update(dt);
+  shadows.update();
   clocks.forEach((clock) => clock.update(camera.position));
   fryer.update(dt, time);
   pastimes.update(dt);
@@ -530,7 +566,7 @@ function frame(now) {
   composer.render();
 }
 
-if (import.meta.env.DEV) window.shop = { renderer, scene, camera, player, bloom, frame, dressed, slicer, controls, washroom, backroom, fridges, extinguisher, clocks, fryer, kitchen, sink, drinks, bin, solids, tongs, scraps, droplets, pastimes };
+if (import.meta.env.DEV) window.shop = { renderer, scene, camera, player, bloom, frame, dressed, slicer, controls, washroom, backroom, fridges, extinguisher, clocks, fryer, kitchen, sink, drinks, bin, solids, tongs, scraps, droplets, pastimes, physics, props, thrower, shadows, looseTools };
 
 renderer.setAnimationLoop(frame);
 renderer.domElement.classList.add('ready');

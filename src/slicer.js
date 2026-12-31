@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { PIECE_LENGTH } from './flakes.js';
-import { carriedInFront } from './inhand.js';
+import { carriedInFront, drawBack } from './inhand.js';
 import { BLADE_RADIUS } from './meat.js';
 import { directlyOver } from './pointing.js';
 
@@ -100,7 +100,7 @@ export class Slicer {
     this.caster.ray.copy(ray);
     const holder = this.caster.intersectObject(this.target)[0];
     const meat = this.meatOn(ray);
-    if (holder && holder.distance < REACH && !(meat && meat.distance < holder.distance)) return { holder: true, over: directlyOver(this.held ? this.dock : this.tool, ray), distance: holder.distance, act: () => this.toggle() };
+    if (holder && !this.loose?.lying && holder.distance < REACH && !(meat && meat.distance < holder.distance)) return { holder: true, over: directlyOver(this.held ? this.dock : this.tool, ray), distance: holder.distance, act: () => this.toggle() };
     return this.held && meat ? { distance: meat.distance, press: (pointer) => this.press(pointer) } : null;
   }
 
@@ -146,10 +146,11 @@ export class Slicer {
       this.goal.position.copy(this.rest.position);
       this.goal.quaternion.copy(this.rest.quaternion);
     }
-    this.carried.value = !laid && (this.held || this.tool.position.distanceTo(this.rest.position) > AT_DOCK) ? 1 : 0;
+    this.carried.value = !laid && !this.loose?.lying && (this.held || this.tool.position.distanceTo(this.rest.position) > AT_DOCK) ? 1 : 0;
     const ease = 1 - Math.exp(-(contact ? 17 : this.held ? 15 : 9) * dt);
     this.tool.position.lerp(this.goal.position, ease);
     this.tool.quaternion.slerp(this.goal.quaternion, ease);
+    this.loose?.place();
     if (this.pressing) this.tool.position.addScaledVector(new THREE.Vector3(Math.sin(time * 190), Math.sin(time * 233), Math.sin(time * 271)), laid ? 0.00035 : 0.00015);
     if (laid) {
       const { normal } = this.contactFrame;
@@ -161,7 +162,7 @@ export class Slicer {
     this.ambience.motor(this.pressing, cutting);
     this.flakes.update(dt);
 
-    const inviting = Boolean(hovered?.holder && hovered.over);
+    const inviting = Boolean((hovered?.holder && hovered.over) || (hovered?.tool === this));
     this.glow = THREE.MathUtils.lerp(this.glow, inviting ? 1 : 0, 1 - Math.exp(-10 * dt));
     for (const { material, inTool } of this.materials) {
       material.emissive.set(0xffc27a);
@@ -173,6 +174,7 @@ export class Slicer {
     const { camera, goal } = this;
     goal.position.copy(CARRIED);
     goal.position.x *= Math.min(1, camera.aspect * 0.85);
+    drawBack(goal.position, this.pull);
     goal.position.y += Math.sin(time * 1.4) * 0.002;
     goal.position.applyMatrix4(camera.matrixWorld);
     goal.quaternion.setFromEuler(new THREE.Euler(-0.32, 0.5, 0.30)).premultiply(camera.quaternion);

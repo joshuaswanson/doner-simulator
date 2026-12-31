@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { LOAF } from './bread.js';
-import { carriedInFront } from './inhand.js';
+import { carriedInFront, drawBack } from './inhand.js';
 import { useBakedLight } from './materials.js';
 
 const REST = new THREE.Vector3(0.40, 0.9152, -3.965);
@@ -126,6 +126,7 @@ export class BreadKnife {
     if (!loaf && this.held) {
       goal.position.copy(CARRIED);
       goal.position.x *= Math.min(1, camera.aspect * 0.85);
+      drawBack(goal.position, this.pull);
       goal.position.y += Math.sin(time * 1.4) * 0.002;
       goal.position.applyMatrix4(camera.matrixWorld);
       goal.quaternion.copy(IN_HAND).premultiply(camera.quaternion);
@@ -136,7 +137,8 @@ export class BreadKnife {
     const ease = 1 - Math.exp(-(cutting ? 40 : this.held ? 15 : 9) * dt);
     mesh.position.lerp(goal.position, ease);
     mesh.quaternion.slerp(goal.quaternion, ease);
-    this.carried.value = !cutting && (this.held || mesh.position.distanceTo(REST) > 0.15) ? 1 : 0;
+    this.loose?.place();
+    this.carried.value = !cutting && !this.loose?.lying && (this.held || mesh.position.distanceTo(REST) > 0.15) ? 1 : 0;
     this.ambience.sawing(mesh.position, this.pace);
     this.shadow.material.uniforms.strength.value = 0.6 * Math.exp(-mesh.position.distanceTo(REST) * 40);
     this.glow = THREE.MathUtils.lerp(this.glow, this.inviting ? 1 : 0, 1 - Math.exp(-10 * dt));

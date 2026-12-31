@@ -11,6 +11,12 @@ export const inHandUniforms = { viewer };
 export const inHandDepth = (amount) => /* glsl */ `
   if ( distance( cameraPosition, viewer ) < 0.001 ) gl_Position.z = mix( gl_Position.z, - gl_Position.w + ( gl_Position.z + gl_Position.w ) * ${NEAREST_SHARE}, ${amount} );`;
 
+/** Winds up what is held, in the player's own view, before it is thrown. */
+export function drawBack(position, pull = 0) {
+  position.y += pull * 0.055;
+  position.z += pull * 0.13;
+}
+
 export function seeThrough(camera) {
   viewer.value.setFromMatrixPosition(camera.matrixWorld);
 }

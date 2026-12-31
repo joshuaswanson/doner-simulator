@@ -25,6 +25,8 @@ export class Player {
     this.pressed = new Set();
     this.stick = new THREE.Vector2();
     this.barriers = [];
+    this.obstacles = [];
+    this.wanting = false;
     camera.rotation.order = 'YXZ';
 
     addEventListener('keydown', (event) => {
@@ -51,6 +53,7 @@ export class Player {
         forward += direction[1];
       }
     }
+    this.wanting = Math.hypot(right, forward) > 0.1;
     const running = this.pressed.has('ShiftLeft') || this.pressed.has('ShiftRight');
     const length = Math.max(1, Math.hypot(right, forward));
     const speed = (running ? RUN_SPEED : WALK_SPEED) / length;
@@ -64,6 +67,7 @@ export class Player {
     const substeps = Math.ceil((this.velocity.length() * dt) / 0.05) || 1;
     for (let i = 0; i < substeps; i++) {
       this.position.addScaledVector(this.velocity, dt / substeps);
+      this.stepBack();
       this.pushOut();
     }
     for (let i = 0; i < 3; i++) {
@@ -100,10 +104,31 @@ export class Player {
     }
   }
 
+  /** Loose things that are too heavy to kick aside stand in the way, unless they have fallen on the very spot. */
+  stepBack() {
+    for (const obstacle of this.obstacles) if (!this.within(obstacle)) this.keepOff(obstacle);
+  }
+
+  within({ x0, x1, z0, z1 }) {
+    const { x, y } = this.position;
+    return x > x0 && x < x1 && y > z0 && y < z1;
+  }
+
+  keepOff({ x0, x1, z0, z1 }) {
+    const { position } = this;
+    const dx = position.x - THREE.MathUtils.clamp(position.x, x0, x1);
+    const dz = position.y - THREE.MathUtils.clamp(position.y, z0, z1);
+    const distance = Math.hypot(dx, dz);
+    if (distance >= RADIUS || distance === 0) return;
+    position.x += (dx / distance) * (RADIUS - distance);
+    position.y += (dz / distance) * (RADIUS - distance);
+  }
+
   pushOut() {
     const { position } = this;
-    for (const { x0, x1, z0, z1 } of this.colliders) {
-      const inside = position.x > x0 && position.x < x1 && position.y > z0 && position.y < z1;
+    for (const collider of this.colliders) {
+      const { x0, x1, z0, z1 } = collider;
+      const inside = this.within(collider);
       if (inside) {
         const exits = [[x0 - RADIUS - position.x, 0], [x1 + RADIUS - position.x, 0], [0, z0 - RADIUS - position.y], [0, z1 + RADIUS - position.y]];
         const [dx, dz] = exits.reduce((a, b) => (Math.hypot(...a) < Math.hypot(...b) ? a : b));
@@ -111,13 +136,7 @@ export class Player {
         position.y += dz;
         continue;
       }
-      const dx = position.x - THREE.MathUtils.clamp(position.x, x0, x1);
-      const dz = position.y - THREE.MathUtils.clamp(position.y, z0, z1);
-      const distance = Math.hypot(dx, dz);
-      if (distance < RADIUS && distance > 0) {
-        position.x += (dx / distance) * (RADIUS - distance);
-        position.y += (dz / distance) * (RADIUS - distance);
-      }
+      this.keepOff(collider);
     }
   }
 }

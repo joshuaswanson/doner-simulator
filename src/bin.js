@@ -12,6 +12,7 @@ const TILT = Math.atan2(SLOPE.to[1] - SLOPE.from[1], SLOPE.to[0] - SLOPE.from[0]
 const FLAP = { wide: 0.226, long: 0.250, margin: 0.027 };
 const OPEN = 1.15;
 const AJAR = 0.30;
+const LARGEST = 0.17;
 
 const inFront = (away) => new THREE.Vector3(FOOT.x, FOOT.y + 0.15 + Math.cos(TILT) * away, FOOT.z - 0.13 + Math.sin(TILT) * away);
 const APPROACH = inFront(0.15);
@@ -44,8 +45,8 @@ function label() {
 
 /** The waste bin between the WC and the fridges, with a flap that gives way to whatever is thrown in. */
 export class Bin {
-  constructor({ scene, ambience, hands }) {
-    Object.assign(this, { ambience, hands });
+  constructor({ scene, ambience, hands, physics }) {
+    Object.assign(this, { ambience, hands, physics });
     this.falling = [];
     this.angle = this.speed = 0;
     const material = (options) => useBakedLight(new THREE.MeshStandardMaterial(options), 'volume');
@@ -103,6 +104,21 @@ export class Bin {
     return { distance: hit.distance, bin: Boolean(holder), act: () => (holder ? this.swallow(holder.handOver()) : this.nudge()) };
   }
 
+  /** Takes in what is thrown at the flap. */
+  catch() {
+    for (const { thing, kind, speed } of [...this.physics.awake]) {
+      if (!kind.binned || kind.radius > LARGEST) continue;
+      const at = kind.bounds.getCenter(new THREE.Vector3()).applyQuaternion(thing.quaternion).add(thing.position).sub(FOOT);
+      const beforeFlap = Math.cos(TILT) * (at.y - SLOPE.from[1]) + Math.sin(TILT) * at.z;
+      const aside = Math.abs(at.x) > WIDE / 2 || at.y < SLOPE.from[1] - 0.02 || at.y > SLOPE.to[1] + 0.06;
+      if (aside || beforeFlap > kind.radius + 0.04 || beforeFlap < -0.1 || speed.y * Math.cos(TILT) + speed.z * Math.sin(TILT) > 0.3) continue;
+      const { thing: caught, gone } = kind.binned(thing);
+      caught.goal.position.copy(THROUGH);
+      this.falling.push({ thing: caught, gone, route: [BOTTOM] });
+      this.ambience.pat(FOOT, 1);
+    }
+  }
+
   nudge() {
     this.speed = 7;
     this.ambience.pat(FOOT, 1);
@@ -114,6 +130,7 @@ export class Bin {
   }
 
   update(dt, hovered) {
+    this.catch();
     this.falling = this.falling.filter((each) => {
       const { thing, gone, route } = each;
       if (thing.position.distanceTo(thing.goal.position) > 0.05) return true;
