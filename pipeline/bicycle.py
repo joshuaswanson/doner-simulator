@@ -215,15 +215,15 @@ def drivetrain(group, paint):
 
 def rear_rack(group):
     z = 2 * WHEEL + 0.075
-    path = rounded_path([(0.235, -0.055, z), (-0.21, -0.065, z), (-0.21, 0.065, z), (0.235, 0.055, z)], 0.03)
+    path = rounded_path([(0.235, -0.055, z), (-0.28, -0.065, z), (-0.28, 0.065, z), (0.235, 0.055, z)], 0.03)
     tube(group, "black_bike_part", path, 0.0055, 8)
-    tube(group, "black_bike_part", along((0.235, 0, z), (-0.21, 0, z)), 0.0045, 8)
-    for x in (0.1, -0.05, -0.17):
+    tube(group, "black_bike_part", along((0.235, 0, z), (-0.28, 0, z)), 0.0045, 8)
+    for x in (0.1, -0.06, -0.22):
         tube(group, "black_bike_part", [(x, -0.06, z), (x, 0.06, z)], 0.0045, 8)
     for side in (-1, 1):
         tube(group, "black_bike_part", along((-0.13, side * 0.062, z), AXLE_REAR + LEFT * side * 0.060), 0.0050, 8)
         tube(group, "black_bike_part", [(0.235, side * 0.055, z), SEAT_TOP + Vector((0.025, side * 0.014, -0.06))], 0.0045, 8)
-    box(group, "tail_light", -0.232, -0.040, z - 0.045, -0.212, 0.040, z - 0.012, 0.005)
+    box(group, "tail_light", -0.302, -0.040, z - 0.045, -0.282, 0.040, z - 0.012, 0.005)
     return z
 
 
@@ -269,7 +269,7 @@ def bicycle(group, position, turn, paint, lean=5, step_through=False, basket=Fal
     saddle(group, "saddle")
     cable_lock(group, hoop_side)
     if crate:
-        place("plastic_crate_01", (-0.015, 0, rack + 0.006), 90, 0.92, group)
+        place("plastic_crate_01", (-0.130, 0, rack + 0.006), 90, 0.92, group)
     move = Matrix.Translation(position) @ Matrix.Rotation(math.radians(turn), 4, "Z") @ Matrix.Rotation(math.radians(lean), 4, "X")
     for obj in groups[group][start:]:
         obj.data.transform(move)
