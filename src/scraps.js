@@ -61,6 +61,7 @@ export class Scraps {
     for (const piece of pieces) {
       if (piece.gone) continue;
       this.flakes.show(piece, false);
+      this.flakes.slacken(piece);
       const { x, y, z } = piece.position;
       const pan = this.surfaces.find(({ axis }) => x > PAN.x0 && x < PAN.x1 && Math.abs(z - axis.z) < PAN.halfDepth && y > PAN.y);
       if (pan) {
@@ -136,6 +137,7 @@ export class Scraps {
       const width = Math.sqrt(Math.max(0.0004, 0.098 ** 2 - depth ** 2)) * 0.88;
       const spot = new THREE.Vector3(depth, 0.10 + ((share * 3.1) % 0.86), (Math.random() * 2 - 1) * width);
       Object.assign(piece, { held: false, resting: true });
+      this.flakes.slacken(piece);
       this.flakes.show(piece, false);
       this.inBread.push({ piece, loaf, inside: true, spot, turn: flatOn(UP, 0.5), blend: -i * 0.03, start: piece.position.clone(), startTurn: piece.quaternion.clone() });
     });

@@ -2,69 +2,32 @@ import * as THREE from 'three';
 import { carriedInFront } from './inhand.js';
 import { lightAt } from './lightvolume.js';
 import { PIECE_LENGTH } from './flakes.js';
+import { bend } from './limp.js';
 import { Squeeze } from './squeeze.js';
 import { useBakedLight } from './materials.js';
 import { CLUMP } from './scraps.js';
+import { LENGTH, armGeometry, gripGeometry, hingeParts, profileAt, siliconeMaterial, steelMaterial } from './tongsmodel.js';
 
 const REACH = 1.9;
-const LENGTH = 0.27;
-const REST = { position: new THREE.Vector3(0.62, 0.9190, -1.305), forward: new THREE.Vector3(-1, -0.03, 0) };
+const REST = { position: new THREE.Vector3(0.62, 0.9225, -1.305), forward: new THREE.Vector3(-1, -0.03, 0) };
 const CARRIED = new THREE.Vector3(0.185, -0.205, -0.27);
 const CARRIED_FORWARD = new THREE.Vector3(-0.30, 0.10, -1);
 const SPREAD = { shut: 0.012, idle: 0.085, wide: 0.21 };
 const WAD = { thick: 0.0155, high: 0.026, long: 0.026 };
 const SCOOP = { at: LENGTH * 0.95, inside: 0.0100 };
-const CLEAR = { side: 0.0010, edge: 0.0065, tip: 0.0065 };
+const CLEAR = { side: 0.0015, edge: 0.0065, tip: 0.0065 };
 const RINGS = 140;
 const SQUEEZE_SECONDS = 0.7;
 const ARRIVED = 0.018;
 const LONGEST_REACH_SECONDS = 0.7;
 const ABOVE = { ground: 0.085, water: 0.17, bread: 0.012 };
 
-/** How wide an arm is at this share of its length, how far its middle bows out and how much further in its edges are. */
-function profileAt(s) {
-  const scoop = THREE.MathUtils.smoothstep(s, 0.80, 0.90);
-  const rounded = Math.sqrt(Math.max(0, 1 - Math.max(0, (s - 0.93) / 0.07) ** 2.4));
-  const scallop = 1 + 0.10 * scoop * Math.cos(s * 230);
-  return {
-    half: (0.0068 + 0.0016 * Math.sin(s * Math.PI) + 0.0075 * scoop) * scallop * Math.max(rounded, 0.12),
-    middle: 0.007 + 0.0115 * Math.sin(Math.min(1, s * 1.1) * Math.PI) + 0.004 * scoop,
-    cupped: 0.0030 + 0.0030 * scoop,
-  };
-}
-
-/** One arm: a gutter of sheet steel that bows outwards and ends in a scalloped scoop. */
-function armGeometry(from, to, thicker) {
-  const along = 48;
-  const across = 8;
-  const positions = [];
-  const indices = [];
-  for (let i = 0; i <= along; i++) {
-    const s = THREE.MathUtils.lerp(from, to, i / along);
-    const { half, middle, cupped } = profileAt(s);
-    for (let j = 0; j <= across; j++) {
-      const v = (j / across) * 2 - 1;
-      positions.push(middle - cupped * v * v + thicker, v * (half + thicker), -s * LENGTH);
-    }
-  }
-  for (let i = 0; i < along; i++) {
-    for (let j = 0; j < across; j++) {
-      const a = i * (across + 1) + j;
-      indices.push(a, a + across + 1, a + 1, a + 1, a + across + 1, a + across + 2);
-    }
-  }
-  const geometry = new THREE.BufferGeometry();
-  geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
-  geometry.setIndex(indices);
-  geometry.computeVertexNormals();
-  return geometry;
-}
-
 /** A strip's corners round its own middle. */
 function cornersOf(piece) {
-  const corners = piece.shape.mesh.geometry.getAttribute('position');
+  const { geometry } = piece.shape.mesh;
+  const corners = geometry.getAttribute('position');
   const [long, wide] = [piece.length / PIECE_LENGTH, piece.size];
-  return Array.from({ length: corners.count }, (_, i) => new THREE.Vector3(corners.getX(i) * long, corners.getY(i) * wide, corners.getZ(i) * wide));
+  return geometry.userData.touching.map((i) => new THREE.Vector3(corners.getX(i) * long, corners.getY(i) * wide, corners.getZ(i) * wide));
 }
 
 const RING_COUNT = RINGS + 1 + Math.ceil((CLEAR.tip / LENGTH) * RINGS);
@@ -103,26 +66,24 @@ const RESTING = pointing(REST.forward);
 export class Tongs {
   constructor({ scene, camera, slicer, scraps, solids, ambience }) {
     Object.assign(this, { camera, slicer, scraps, solids, ambience });
-    const steel = new THREE.MeshStandardMaterial({ color: 0xd4d5d4, metalness: 1, roughness: 0.24, side: THREE.DoubleSide });
-    const grip = new THREE.MeshStandardMaterial({ color: 0x17181a, roughness: 0.62, side: THREE.DoubleSide });
-    this.materials = [steel, grip];
+    const steel = steelMaterial();
+    const fittings = new THREE.MeshStandardMaterial({ color: 0xb9b9b6, metalness: 1, roughness: 0.22, side: THREE.DoubleSide });
+    const grip = siliconeMaterial();
+    this.materials = [steel, fittings, grip];
     this.materials.forEach((material) => useBakedLight(material, 'volume'));
     this.carried = carriedInFront(this.materials);
     this.body = new THREE.Group();
+    const [armShape, gripShape] = [armGeometry(), gripGeometry()];
     this.arms = [1, -1].map((side) => {
       const arm = new THREE.Group();
       const mirrored = new THREE.Group();
       mirrored.scale.x = side;
-      mirrored.add(new THREE.Mesh(armGeometry(0, 1, 0), steel), new THREE.Mesh(armGeometry(0.10, 0.56, 0.0011), grip));
+      mirrored.add(new THREE.Mesh(armShape, steel), new THREE.Mesh(gripShape, grip));
       arm.add(mirrored);
       this.body.add(arm);
       return { arm, side };
     });
-    const spring = new THREE.Mesh(new THREE.CylinderGeometry(0.0074, 0.0074, 0.0134, 20, 1, true, -Math.PI / 2, Math.PI), steel);
-    const ring = new THREE.Mesh(new THREE.TorusGeometry(0.0085, 0.0013, 8, 24), steel);
-    ring.rotation.y = Math.PI / 2;
-    ring.position.z = 0.0155;
-    this.body.add(spring, ring);
+    this.body.add(...hingeParts().map((part) => new THREE.Mesh(part, fittings)));
     this.body.traverse((node) => (node.frustumCulled = false));
     this.body.position.copy(REST.position);
     this.body.quaternion.copy(RESTING);
@@ -143,6 +104,7 @@ export class Tongs {
     this.goal = { position: new THREE.Vector3(), quaternion: new THREE.Quaternion() };
     this.held = false;
     this.clump = [];
+    this.squeezing = 0;
     this.task = null;
     this.tossed = [];
     this.spread = SPREAD.shut;
@@ -272,15 +234,17 @@ export class Tongs {
   close(point) {
     const inverse = this.body.quaternion.clone().invert();
     const placed = (piece) => ({
-      piece, length: piece.length, corners: cornersOf(piece),
+      piece, length: piece.length, flex: piece.flex, corners: cornersOf(piece),
       at: piece.position.clone().sub(this.body.position).applyQuaternion(inverse), facing: inverse.clone().multiply(piece.quaternion),
     });
     const [cos, sin] = [Math.cos(this.spread), Math.sin(this.spread)];
+    const reached = new THREE.Vector3();
     const betweenArms = (piece) => {
       const { corners, at, facing } = placed(piece);
       return corners.every((corner) => {
-        corner.applyQuaternion(facing).add(at);
-        return !depthInArm(corner, 1, cos, sin) && !depthInArm(corner, -1, cos, sin);
+        reached.copy(corner);
+        bend(reached, piece.length, piece.flex).applyQuaternion(facing).add(at);
+        return !depthInArm(reached, 1, cos, sin) && !depthInArm(reached, -1, cos, sin);
       });
     };
     this.clump = this.scraps.grab(point, betweenArms).map(placed);
@@ -292,9 +256,8 @@ export class Tongs {
 
   press(dt) {
     if (this.squeezing <= 0 || !this.clump.length) return;
-    this.squeezing -= dt;
     this.squeeze.step(dt, this.spread);
-    for (let more = Infinity, i = 0; more > 0 && i < 6; i++) this.spread += more = this.squeeze.jam(this.spread) * 1.05;
+    for (let more = Infinity, i = 0; more > 0 && i < 14; i++) this.spread += more = this.squeeze.jam(this.spread) * 1.05;
   }
 
   carryClump(dt) {
@@ -310,6 +273,7 @@ export class Tongs {
       at.copy(each.at).applyQuaternion(this.body.quaternion).add(this.body.position);
       turn.copy(each.facing).premultiply(this.body.quaternion);
       this.scraps.flakes.place(each.piece, at, turn, 1, each.flat);
+      if (this.squeezing > 0) this.scraps.flakes.flex(each.piece);
       this.scraps.flakes.show(each.piece, this.carried.value > 0);
       if (relight) this.scraps.flakes.relight(each.piece, light, 0.42 + 0.58 * Math.min(1, Math.hypot(each.at.y / WAD.high, (each.at.z + SCOOP.at) / WAD.long)) ** 1.5);
     }
@@ -344,6 +308,7 @@ export class Tongs {
     this.press(dt);
     for (const { arm, side } of this.arms) arm.rotation.y = -side * this.spread;
     this.carryClump(dt);
+    this.squeezing -= dt;
     for (const { thing, pieces } of this.tossed) {
       thing.position.lerp(thing.goal.position, 1 - Math.exp(-11 * dt));
       for (const { piece, offset } of pieces) if (!piece.gone) this.scraps.flakes.place(piece, thing.position.clone().add(offset), piece.quaternion);
@@ -351,6 +316,6 @@ export class Tongs {
     this.shadow.material.uniforms.strength.value = 0.6 * Math.exp(-away * 40);
     for (const loaf of this.scraps.kitchen.batch.loaves) loaf.offered = loaf === task?.loaf || (Boolean(hovered?.meat) && loaf === hovered.loaf);
     this.glow = THREE.MathUtils.damp(this.glow, hovered?.tongs && !this.held ? 1 : 0, 10, dt);
-    for (const material of this.materials) material.emissive.set(0xffc27a).multiplyScalar(this.glow * 0.12);
+    for (const material of this.materials) material.emissive.set(0xffc27a).multiplyScalar(this.glow * 0.045);
   }
 }

@@ -430,7 +430,7 @@ const slicer = new Slicer({
   surfaces,
   ambience,
   model: assets.slicer,
-  flakes: new Flakes(scene, dressed.spits[0].mesh.material),
+  flakes: new Flakes(scene),
   environment: probes.staffMap.value,
 });
 const solids = new Solids([assets.shop, assets.washroom, assets.backroom], dressed.spits);

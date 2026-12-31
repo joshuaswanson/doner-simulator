@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { inHandDepth, inHandHead, inHandUniforms } from './inhand.js';
+import { bendGlsl } from './limp.js';
 
 const PER_SHAPE = 500;
 const SHAPES = 3;
@@ -10,6 +11,7 @@ const DISH = { radius: 0.15, y: 0.998 };
 const PIECE_THICKNESS = 0.0042;
 export const PIECE_LENGTH = 0.042;
 const TUCKED = 0.06;
+const UNBEND_RATE = 7;
 const UP = new THREE.Vector3(0, 1, 0);
 
 const shadowShader = {
@@ -22,33 +24,45 @@ function flakeGeometry(seed) {
     let state = seed * 7919 + 13;
     return () => ((state = (state * 16807) % 2147483647) / 2147483647);
   })();
-  const along = 14;
-  const across = 4;
+  const along = 32;
+  const across = 8;
   const [bend, twist, wave] = [(random() - 0.5) * 1.1 + 0.75, (random() - 0.5) * 1.1, random() * 6];
   const [swell, sway] = [random() * 6, random() * 6];
+  const torn = () => {
+    const [a, b, c] = [random() * 6, random() * 6, random() * 6];
+    return (t) => 0.10 * Math.sin(a + t * 17) + 0.07 * Math.sin(b + t * 41) + 0.05 * Math.sin(c + t * 73) + (random() - 0.5) * 0.10;
+  };
+  const edges = [torn(), torn()];
   const outline = Array.from({ length: along + 1 }, (_, i) => {
     const t = i / along;
-    const uneven = 0.96 + 0.20 * Math.sin(swell + t * 7.5) + 0.09 * Math.sin(sway + t * 19) + (random() - 0.5) * 0.10;
-    return { width: 0.0072 * Math.sin(Math.PI * (0.05 + 0.90 * t)) ** 0.42 * uneven, shift: 0.0018 * Math.sin(sway + t * 6) };
+    const width = 0.0072 * Math.sin(Math.PI * (0.03 + 0.94 * t)) ** 0.45 * (0.96 + 0.20 * Math.sin(swell + t * 7.5));
+    return { left: width * (1 + edges[0](t)), right: width * (1 + edges[1](t)), shift: 0.0018 * Math.sin(sway + t * 6) };
   });
   const positions = [];
-  const uvs = [];
+  const spots = [];
   const crusts = [];
   const indices = [];
+  const touching = [];
   for (const side of [1, -1]) {
     const base = positions.length / 3;
     for (let i = 0; i <= along; i++) {
       const t = i / along - 0.5;
       const angle = t * bend;
       const radius = PIECE_LENGTH / Math.max(Math.abs(bend), 0.2);
+      const { left, right, shift } = outline[i];
       for (let j = 0; j <= across; j++) {
         const s = (j / across - 0.5) * 2;
-        const z = s * outline[i].width + outline[i].shift;
-        const thickness = 0.0020 * Math.sqrt(1 - s * s * 0.92) * side;
-        const curl = 0.0022 * s * s + 0.0016 * Math.sin(wave + t * 11 + s * 2);
-        const lift = radius * (1 - Math.cos(angle)) * Math.sign(bend) + curl + z * Math.sin(t * twist) + thickness;
+        const z = s * (s < 0 ? left : right) + shift;
+        const tapered = Math.min(1, (0.5 - Math.abs(t)) * 9 + 0.12);
+        const thickness = 0.0017 * Math.sqrt(1 - s * s * 0.97) * tapered * side;
+        const lumps = side * 0.00035 * Math.sin(t * 34 + s * 3 + wave) * Math.sin(s * 5 + t * 19) * (1 - s * s);
+        const curl = 0.0022 * s * s + 0.0016 * Math.sin(wave + t * 11 + s * 2) + 0.0008 * s * Math.sin(sway + t * 31);
+        const lift = radius * (1 - Math.cos(angle)) * Math.sign(bend) + curl + z * Math.sin(t * twist) + thickness + lumps;
+        const onRim = j % across === 0 || i % along === 0;
+        const inMiddle = i % 2 === 0 && j % 2 === 0;
+        if (inMiddle || (onRim && side > 0)) touching.push(positions.length / 3);
         positions.push(radius * Math.sin(angle), lift, z * Math.cos(t * twist));
-        uvs.push(seed * 0.31 + t * 0.10, seed * 0.17 + s * 0.022);
+        spots.push(t, s);
         crusts.push(side > 0 ? 1 : 0);
       }
     }
@@ -63,47 +77,87 @@ function flakeGeometry(seed) {
   }
   const geometry = new THREE.BufferGeometry();
   geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
-  geometry.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+  geometry.setAttribute('spot', new THREE.Float32BufferAttribute(spots, 2));
+  geometry.userData.touching = touching;
   geometry.setAttribute('crust', new THREE.Float32BufferAttribute(crusts, 1));
   geometry.setIndex(indices);
   geometry.computeVertexNormals();
   return geometry;
 }
 
-function flakeMaterial(meat) {
-  const material = new THREE.MeshStandardMaterial({ map: meat.map, roughness: 0.30, envMapIntensity: 0 });
+const meatPattern = /* glsl */ `
+  varying float vCrust; varying vec4 vGlow; varying float vTone; varying vec2 vSpot;
+  float hashed( vec2 p ) { vec3 q = fract( p.xyx * 0.1031 ); q += dot( q, q.yzx + 33.33 ); return fract( ( q.x + q.y ) * q.z ); }
+  float grainy( vec2 p ) {
+    vec2 i = floor( p ), f = fract( p );
+    f = f * f * ( 3.0 - 2.0 * f );
+    return mix( mix( hashed( i ), hashed( i + vec2( 1, 0 ) ), f.x ), mix( hashed( i + vec2( 0, 1 ) ), hashed( i + 1.0 ), f.x ), f.y );
+  }
+  float cloudy( vec2 p ) { return 0.55 * grainy( p ) + 0.30 * grainy( p * 2.3 + 7.0 ) + 0.15 * grainy( p * 5.1 + 19.0 ); }
+  vec3 roughened( vec3 surface, vec3 facing, float height ) {
+    vec3 across = dFdx( surface ), up = dFdy( surface );
+    vec3 r1 = cross( up, facing ), r2 = cross( facing, across );
+    float det = dot( across, r1 );
+    return normalize( abs( det ) * facing - sign( det ) * ( dFdx( height ) * r1 + dFdy( height ) * r2 ) );
+  }`;
+
+function flakeMaterial() {
+  const material = new THREE.MeshStandardMaterial({ roughness: 0.5, envMapIntensity: 0 });
   material.onBeforeCompile = (shader) => {
     Object.assign(shader.uniforms, inHandUniforms);
     shader.vertexShader = shader.vertexShader
-      .replace('#include <common>', `#include <common>\n${inHandHead}\nattribute float carried; attribute float crust; attribute vec4 glow; attribute float tone; varying float vCrust; varying vec4 vGlow; varying float vTone; varying vec3 vUpward;`)
-      .replace('#include <project_vertex>', `#include <project_vertex>${inHandDepth('carried')}\nvCrust = crust; vGlow = glow; vTone = tone; vUpward = normalize( mat3( modelMatrix ) * mat3( instanceMatrix ) * objectNormal );`);
+      .replace('#include <common>', `#include <common>\n${inHandHead}\n${bendGlsl}\nattribute vec3 flex; attribute float carried; attribute float crust; attribute vec2 spot; attribute vec4 glow; attribute float tone; varying float vCrust; varying vec4 vGlow; varying float vTone; varying vec2 vSpot;`)
+      .replace('#include <beginnormal_vertex>', /* glsl */ `#include <beginnormal_vertex>
+        vec3 sized = max( vec3( length( instanceMatrix[ 0 ].xyz ), length( instanceMatrix[ 1 ].xyz ), length( instanceMatrix[ 2 ].xyz ) ), 1e-4 );
+        vec3 bent = position * sized;
+        bend( bent, objectNormal, ${PIECE_LENGTH} * sized.x, flex );`)
+      .replace('#include <begin_vertex>', 'vec3 transformed = bent / sized;')
+      .replace('#include <project_vertex>', `#include <project_vertex>${inHandDepth('carried')}\nvCrust = crust; vGlow = glow; vTone = tone; vSpot = spot;`);
     shader.fragmentShader = shader.fragmentShader
-      .replace('#include <common>', '#include <common>\nvarying float vCrust; varying vec4 vGlow; varying float vTone; varying vec3 vUpward;')
+      .replace('#include <common>', `#include <common>\n${meatPattern}`)
       .replace('#include <map_fragment>', /* glsl */ `
-        vec3 grain = texture2D( map, vMapUv + vTone ).rgb;
-        float fibre = dot( grain, vec3( 0.5, 0.4, 0.1 ) );
-        vec3 juicy = mix( vec3( 0.50, 0.23, 0.115 ), vec3( 0.86, 0.50, 0.29 ), clamp( fibre * 2.4, 0.0, 1.0 ) );
-        diffuseColor.rgb = mix( juicy, grain * 1.35, clamp( vCrust * 0.60 + vTone * 0.4 - 0.15, 0.0, 1.0 ) );`)
+        vec2 onMeat = vec2( vSpot.x * 6.0 + vTone * 40.0, vSpot.y * 1.3 + vTone * 17.0 + vCrust * 5.0 );
+        float blotch = cloudy( onMeat * 1.7 );
+        float wander = grainy( onMeat * vec2( 1.1, 0.8 ) ) * 1.4;
+        float fibre = 0.60 * grainy( vec2( onMeat.x * 1.4, ( onMeat.y + wander ) * 11.0 ) ) + 0.40 * grainy( vec2( onMeat.x * 4.0, ( onMeat.y + wander ) * 27.0 ) );
+        float rim = smoothstep( 0.62, 1.05, max( abs( vSpot.y ), abs( vSpot.x ) * 2.0 ) + ( blotch - 0.5 ) * 0.9 );
+        float browned = clamp( vCrust * ( 1.9 * blotch - 0.35 + 0.35 * vTone ) + rim * 0.85, 0.0, 1.0 );
+        float fat = smoothstep( 0.66, 0.78, grainy( vec2( onMeat.x * 0.9, ( onMeat.y + wander * 0.5 ) * 3.2 ) + 9.0 ) ) * ( 1.0 - 0.8 * browned );
+        float spice = smoothstep( 0.80, 0.88, grainy( onMeat * vec2( 8.0, 7.0 ) ) );
+        float juice = smoothstep( 0.42, 0.64, cloudy( onMeat * 1.2 + 30.0 ) );
+        vec3 inner = mix( vec3( 0.36, 0.175, 0.095 ), vec3( 0.74, 0.47, 0.30 ), fibre );
+        vec3 seared = mix( vec3( 0.070, 0.027, 0.012 ), vec3( 0.44, 0.185, 0.070 ), clamp( fibre * 0.7 + blotch * 0.8 - 0.25, 0.0, 1.0 ) );
+        diffuseColor.rgb = mix( inner, seared, browned );
+        diffuseColor.rgb = mix( diffuseColor.rgb, vec3( 0.80, 0.60, 0.40 ), fat * 0.65 );
+        diffuseColor.rgb = mix( diffuseColor.rgb, vTone > 0.5 ? vec3( 0.30, 0.050, 0.012 ) : vec3( 0.045, 0.024, 0.014 ), spice * 0.7 );
+        diffuseColor.rgb *= 1.0 - 0.18 * juice;`)
+      .replace('#include <roughnessmap_fragment>', 'float roughnessFactor = mix( 0.66, 0.20, juice * ( 0.6 + 0.4 * fibre ) );')
+      .replace('#include <normal_fragment_maps>', /* glsl */ `#include <normal_fragment_maps>
+        float closeUp = 1.0 - smoothstep( 0.25, 0.9, max( fwidth( onMeat.x ) * 4.0, fwidth( onMeat.y ) * 11.0 ) );
+        normal = roughened( - vViewPosition, normal, closeUp * ( 0.00042 * fibre + 0.00075 * blotch + 0.00025 * spice ) );`)
       .replace('#include <lights_fragment_maps>', /* glsl */ `
-        float facing = gl_FrontFacing ? vUpward.y : - vUpward.y;
-        float buried = vGlow.a * ( 0.62 + 0.38 * facing );
+        float facing = dot( normal, normalize( ( viewMatrix * vec4( 0.0, 1.0, 0.0, 0.0 ) ).xyz ) );
+        float buried = vGlow.a * ( 0.58 + 0.46 * facing );
         irradiance += vGlow.rgb * PI * buried;
-        vec3 halfway = normalize( geometryViewDir + normalize( ( viewMatrix * vec4( 0.25, 1.0, 0.0, 0.0 ) ).xyz ) );
-        radiance += vGlow.rgb * buried * ( 0.5 + 12.0 * pow( max( dot( normal, halfway ), 0.0 ), 26.0 ) );`);
+        vec3 lamp = normalize( geometryViewDir + normalize( ( viewMatrix * vec4( 0.25, 1.0, 0.0, 0.0 ) ).xyz ) );
+        vec3 heat = normalize( geometryViewDir + normalize( ( viewMatrix * vec4( -1.0, 0.35, 0.25, 0.0 ) ).xyz ) );
+        float sheen = pow( max( dot( normal, lamp ), 0.0 ), mix( 14.0, 60.0, juice ) ) + 0.5 * pow( max( dot( normal, heat ), 0.0 ), mix( 14.0, 50.0, juice ) );
+        radiance += vGlow.rgb * buried * ( 0.35 + mix( 2.0, 15.0, juice ) * sheen );`);
   };
   return material;
 }
 
 /** Strips of cut meat: they tumble off the blade, bounce off the cone and settle on a growing heap. */
 export class Flakes {
-  constructor(scene, meatMaterial) {
-    const material = flakeMaterial(meatMaterial);
+  constructor(scene) {
+    const material = flakeMaterial();
     material.side = THREE.DoubleSide;
     this.shapes = Array.from({ length: SHAPES }, (_, i) => {
       const mesh = new THREE.InstancedMesh(flakeGeometry(i + 1), material, PER_SHAPE);
       mesh.frustumCulled = false;
       mesh.count = 0;
       mesh.geometry.setAttribute('glow', new THREE.InstancedBufferAttribute(new Float32Array(PER_SHAPE * 4), 4));
+      mesh.geometry.setAttribute('flex', new THREE.InstancedBufferAttribute(new Float32Array(PER_SHAPE * 3), 3));
       mesh.geometry.setAttribute('carried', new THREE.InstancedBufferAttribute(new Float32Array(PER_SHAPE), 1));
       mesh.geometry.setAttribute('tone', new THREE.InstancedBufferAttribute(new Float32Array(PER_SHAPE), 1));
       scene.add(mesh);
@@ -118,6 +172,7 @@ export class Flakes {
     scene.add(this.shadows);
     this.turn = 0;
     this.heaps = new Map();
+    this.unbending = new Set();
     this.matrix = new THREE.Matrix4();
     this.scale = new THREE.Vector3();
     this.spun = new THREE.Quaternion();
@@ -168,6 +223,7 @@ export class Flakes {
       position: point.clone(),
       velocity: new THREE.Vector3(),
       quaternion: new THREE.Quaternion(),
+      flex: new THREE.Vector3(),
       spin: new THREE.Vector3(),
       light,
       hanging: false,
@@ -176,6 +232,7 @@ export class Flakes {
       resting: false,
     };
     shape.pieces[index] = piece;
+    this.flex(piece);
     shape.mesh.geometry.getAttribute('tone').setX(index, Math.random());
     shape.mesh.geometry.getAttribute('tone').needsUpdate = true;
     this.paint(shape, piece, 1);
@@ -204,6 +261,29 @@ export class Flakes {
   lift(piece) {
     this.strength.setX(this.shapes.indexOf(piece.shape) * PER_SHAPE + piece.index, 0);
     this.strength.needsUpdate = true;
+  }
+
+  /** Draws a piece as bent as it is. */
+  flex(piece) {
+    const attribute = piece.shape.mesh.geometry.getAttribute('flex');
+    attribute.setXYZ(piece.index, ...piece.flex);
+    attribute.needsUpdate = true;
+  }
+
+  /** Lets go of a bent piece, which slackens until it lies flat. */
+  slacken(piece) {
+    this.unbending.add(piece);
+  }
+
+  unbend(dt) {
+    for (const piece of this.unbending) {
+      if (piece.gone || piece.held || piece.flex.lengthSq() < 1e-5) {
+        this.unbending.delete(piece);
+        continue;
+      }
+      piece.flex.multiplyScalar(Math.exp(-UNBEND_RATE * dt));
+      this.flex(piece);
+    }
   }
 
   /** Whether a piece is drawn as something in the player's hand. */
@@ -302,6 +382,7 @@ export class Flakes {
   }
 
   update(dt) {
+    this.unbend(dt);
     for (const shape of this.shapes) {
       let moved = false;
       for (const piece of shape.pieces) {
