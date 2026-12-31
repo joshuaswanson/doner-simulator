@@ -167,7 +167,7 @@ export class KitchenSink {
   under(ray) {
     this.caster.ray.copy(ray);
     const hit = this.caster.intersectObjects(this.boxes)[0];
-    return hit && hit.distance < REACH ? { distance: hit.distance, act: () => this.toggle() } : null;
+    return hit && hit.distance < REACH ? { distance: hit.distance, vessel: hit.object === this.boxes[1], act: () => this.toggle() } : null;
   }
 
   toggle() {

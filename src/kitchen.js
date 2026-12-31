@@ -4,6 +4,7 @@ import { BreadKnife } from './breadknife.js';
 import { Oven, slotCentre } from './oven.js';
 import { directlyOver } from './pointing.js';
 import { Steam } from './steam.js';
+import { Tumble } from './tumble.js';
 
 const REACH = 1.75;
 const SHELF = 1.3468;
@@ -14,7 +15,10 @@ const COLUMNS = [
   { x: 1.80, z: -2.402, y: SHELF, full: 2 },
   { x: 1.95, z: -1.020, y: COUNTER_BOARD, full: 4 },
 ];
-const SPARE = 8;
+const SPARE = 20;
+const LET_GO = { surface: 0.045, water: 0.10, floor: 0.32, side: LOAF.radius + 0.02 };
+const FLOOR = 0.3;
+const TOSS_REACH = 2.5;
 const BOARD = new THREE.Vector3(0.42, 0.9355, -3.70);
 const HELD = new THREE.Vector3(0, -0.175, -0.40);
 const HELD_ASIDE = new THREE.Vector3(-0.175, -0.155, -0.40);
@@ -35,14 +39,15 @@ function pickBox(size, centre) {
 
 /** Everything done with bread: taking it from a pile, toasting it in the oven, and slicing it open on the board. */
 export class Kitchen {
-  constructor({ scene, camera, model, ovenParts, ambience, rightHandBusy, handTaken }) {
-    Object.assign(this, { camera, ambience, rightHandBusy, handTaken });
+  constructor({ scene, camera, model, ovenParts, solids, player, ambience, rightHandBusy, handTaken }) {
+    Object.assign(this, { camera, solids, ambience, rightHandBusy, handTaken });
     this.steam = new Steam(scene);
     this.oven = new Oven(scene, ovenParts, ambience, this.steam);
     this.knife = new BreadKnife(scene, camera, model, ambience);
     const stocked = COLUMNS.reduce((sum, { full }) => sum + full, 0);
     this.batch = new LoafBatch(scene, model, stocked + SPARE);
     this.spare = [...this.batch.loaves];
+    this.tumble = new Tumble({ solids, player, ambience, loaves: this.batch.loaves });
     this.columns = COLUMNS.map((column) => ({
       ...column, loaves: [],
       box: pickBox([0.19, 1, 0.19], new THREE.Vector3(column.x, column.y, column.z)),
@@ -99,16 +104,17 @@ export class Kitchen {
   }
 
   hold(loaf) {
+    this.tumble.take(loaf);
     this.hand = loaf;
     Object.assign(loaf, { support: null, route: null, above: 0, below: 0, gapeGoal: loaf.slit >= 1 ? 0.44 : 0 });
     this.ambience.pat(loaf.position, 0.6);
   }
 
-  letGo() {
+  letGo(volume = 1) {
     const loaf = this.hand;
     this.hand = null;
     loaf.stiffness = 11;
-    this.ambience.pat(loaf.goal.position, 1);
+    if (volume) this.ambience.pat(loaf.goal.position, volume);
     return loaf;
   }
 
@@ -165,18 +171,52 @@ export class Kitchen {
     return this.caster.intersectObject(box)[0];
   }
 
-  /** The nearest loaf lying in the open along the ray. */
-  loafOn(ray) {
+  fit(loaf) {
+    this.shape.quaternion.copy(loaf.quaternion);
+    this.shape.position.set(0, LOAF.height / 2, 0).applyQuaternion(loaf.quaternion).add(loaf.position);
+    this.shape.updateMatrixWorld();
+    return this.shape;
+  }
+
+  /** The nearest of these loaves lying in the open along the ray. */
+  loafOn(ray, loaves = this.batch.loaves) {
     this.caster.ray.copy(ray);
     let nearest = null;
-    for (const loaf of this.batch.loaves) {
+    for (const loaf of loaves) {
       if (loaf.carried || loaf.inOven) continue;
-      this.shape.position.copy(loaf.position).y += LOAF.height / 2;
-      this.shape.updateMatrixWorld();
-      const hit = this.caster.intersectObject(this.shape)[0];
+      const hit = this.caster.intersectObject(this.fit(loaf))[0];
       if (hit && !(nearest?.distance <= hit.distance)) nearest = { loaf, distance: hit.distance, point: hit.point };
     }
     return nearest;
+  }
+
+  /** A loaf that was let go somewhere, to be picked up again. */
+  strayUnder(ray) {
+    if (this.hand || this.handTaken() || !this.solids.ready) return null;
+    const found = this.loafOn(ray, this.tumble.lying);
+    if (!found || found.distance > TOSS_REACH || this.solids.hit(ray, found.distance - 0.03)) return null;
+    return { loaf: found.loaf, distance: found.distance, act: () => this.hold(found.loaf) };
+  }
+
+  /** Wherever the ray leads, the loaf in the hand can be let go there. */
+  dropUnder(ray) {
+    if (!this.hand || !this.solids.ready) return null;
+    const fixed = this.solids.hit(ray, TOSS_REACH);
+    const other = this.loafOn(ray);
+    const spit = this.tumble.spitOn(ray, fixed?.distance ?? TOSS_REACH);
+    if (spit && !(other?.distance < spit.distance)) return this.tossing(spit.distance, ray.at(spit.distance - LET_GO.side, new THREE.Vector3()), 0.3);
+    const onLoaf = other && other.distance < (fixed?.distance ?? TOSS_REACH);
+    if (!onLoaf && !fixed) return null;
+    const { distance, point } = onLoaf ? other : fixed;
+    const over = point.clone();
+    if (onLoaf) over.y = other.loaf.position.y + LOAF.height;
+    else if (Math.abs(fixed.normal.y) < 0.7) over.addScaledVector(fixed.normal, (fixed.normal.dot(ray.direction) > 0 ? -1 : 1) * LET_GO.side);
+    over.y += this.tumble.overWater(over) ? LET_GO.water : over.y < FLOOR ? LET_GO.floor : LET_GO.surface;
+    return this.tossing(distance, over, point.y < FLOOR ? 2.5 : 0.3);
+  }
+
+  tossing(distance, point, spin) {
+    return { distance, drops: true, act: () => this.tumble.drop(this.letGo(0), point, spin) };
   }
 
   knifeTarget() {
@@ -202,14 +242,16 @@ export class Kitchen {
       const target = resolve();
       if (target) nearest = { ...target, distance: hit.distance };
     }
+    const stray = this.strayUnder(ray);
+    if (stray && !(nearest?.distance <= stray.distance)) nearest = stray;
+    nearest ??= this.dropUnder(ray);
     if (nearest) nearest.over = this.pointedAt(nearest, ray);
     return nearest;
   }
 
   pointedAt({ loaf, knife, door }, ray) {
     if (loaf) {
-      this.shape.position.copy(loaf.position).y += LOAF.height / 2;
-      return directlyOver(this.shape, ray);
+      return directlyOver(this.fit(loaf), ray);
     }
     if (knife) return directlyOver(this.knife.mesh, ray);
     return Boolean(door && this.hit(this.oven.doorBox, ray));
@@ -219,11 +261,13 @@ export class Kitchen {
   handOver() {
     const loaf = this.letGo();
     loaf.goal.quaternion.setFromEuler(new THREE.Euler(Math.PI / 2, 0, 0));
-    return { thing: loaf, gone: () => {
-      loaf.lay(0, -5, 0);
-      loaf.settle();
-      this.spare.push(loaf);
-    } };
+    return { thing: loaf, gone: () => this.discard(loaf) };
+  }
+
+  discard(loaf) {
+    loaf.lay(0, -5, 0);
+    loaf.settle();
+    this.spare.push(loaf);
   }
 
   release() {
@@ -269,6 +313,7 @@ export class Kitchen {
         this.steam.release(from, THREE.MathUtils.smoothstep(hot.toast, 1.6, 2.6) * 0.8, 0.020);
       }
     }
+    this.tumble.update(dt, (loaf) => this.discard(loaf));
     this.batch.update(dt);
     this.steam.update(dt, time);
     this.restockUnseen();

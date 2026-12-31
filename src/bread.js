@@ -135,12 +135,13 @@ export class Loaf {
     this.index = index;
     this.position = new THREE.Vector3(0, -5, 0);
     this.quaternion = new THREE.Quaternion();
+    this.up = new THREE.Vector3();
     this.goal = { position: new THREE.Vector3(0, -5, 0), quaternion: new THREE.Quaternion() };
     this.renew();
   }
 
   renew() {
-    Object.assign(this, { filled: 0, offered: false, toast: 0, heat: 0, slit: 0, gape: 0, gapeSpeed: 0, gapeGoal: 0, above: 0, below: 0, glow: 0, inviting: false, inOven: false, warmth: 0, powder: 0, carried: false, support: null, stiffness: 11 });
+    Object.assign(this, { filled: 0, offered: false, toast: 0, heat: 0, slit: 0, gape: 0, gapeSpeed: 0, gapeGoal: 0, above: 0, below: 0, glow: 0, inviting: false, inOven: false, warmth: 0, powder: 0, carried: false, adrift: false, support: null, stiffness: 11 });
   }
 
   get raw() {
@@ -162,6 +163,11 @@ export class Loaf {
     this.goal.position.copy(via);
   }
 
+  /** Height of its lowest point, whichever way up it lies. */
+  get bottom() {
+    return this.position.y + Math.min(0, this.up.set(0, 1, 0).applyQuaternion(this.quaternion).y) * LOAF.height;
+  }
+
   settle() {
     this.position.copy(this.goal.position);
     this.quaternion.copy(this.goal.quaternion);
@@ -173,8 +179,10 @@ export class Loaf {
       this.route = null;
     }
     const ease = 1 - Math.exp(-this.stiffness * dt);
-    this.position.lerp(this.goal.position, ease);
-    this.quaternion.slerp(this.goal.quaternion, ease);
+    if (!this.adrift) {
+      this.position.lerp(this.goal.position, ease);
+      this.quaternion.slerp(this.goal.quaternion, ease);
+    }
     const gapeGoal = Math.max(this.gapeGoal, this.offered ? OFFERED : 0, this.filled * FILLED);
     this.gapeSpeed += ((gapeGoal - this.gape) * 130 - this.gapeSpeed * 13) * dt;
     this.gape = Math.max(0, this.gape + this.gapeSpeed * dt);
@@ -234,7 +242,7 @@ export class LoafBatch {
       pose.setXYZW(i, loaf.gape, loaf.warmth, loaf.powder, loaf.glow);
       covered.setXY(i, loaf.below, loaf.above);
       carried.setX(i, loaf.carried ? 1 : 0);
-      const drop = loaf.support === null ? 1 : loaf.position.y - loaf.support;
+      const drop = loaf.support === null ? 1 : loaf.bottom - loaf.support;
       this.strength.setX(i, loaf.support === null ? 0 : 0.85 * Math.exp(-Math.max(drop, 0) * 26));
       const spread = 0.128 + Math.max(drop, 0) * 0.35;
       this.shadows.setMatrixAt(i, this.matrix.compose(new THREE.Vector3(loaf.position.x, (loaf.support ?? -5) + 0.0012, loaf.position.z), this.flat, new THREE.Vector3(spread, 1, spread)));

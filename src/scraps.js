@@ -121,7 +121,7 @@ export class Scraps {
 
   breadUnder(x, y, z) {
     const { loaves } = this.kitchen.batch;
-    const below = loaves.filter(({ position, carried }) => !carried && position.y < y && Math.hypot(position.x - x, position.z - z) < LOAF.radius);
+    const below = loaves.filter(({ position, quaternion, carried }) => !carried && UP.clone().applyQuaternion(quaternion).y > 0.9 && position.y < y && Math.hypot(position.x - x, position.z - z) < LOAF.radius);
     const loaf = below.sort((a, b) => b.position.y - a.position.y)[0];
     if (!loaf) return null;
     const drop = y - this.topOf(loaf, x, z);

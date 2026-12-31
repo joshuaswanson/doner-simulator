@@ -439,7 +439,7 @@ const backroom = new Backroom({ scene, model: assets.backroom, player, ambience 
 const fridges = new Fridges({ scene, shop: assets.shop, player, ambience });
 const clocks = [new Clock(assets.shop, 'clock', ambience), new Clock(assets.backroom, 'back', ambience)];
 const rightHandBusy = () => slicer.held || kitchen.knife.held || extinguisher.held || tongs.held;
-const kitchen = new Kitchen({ scene, camera, model: assets.bread, ovenParts: { door: assets.shop.getObjectByName('ovendoor'), glass: assets.shop.getObjectByName('ovenglass'), elements: dressed.elements }, ambience, rightHandBusy, handTaken: () => drinks.hand });
+const kitchen = new Kitchen({ scene, camera, model: assets.bread, ovenParts: { door: assets.shop.getObjectByName('ovendoor'), glass: assets.shop.getObjectByName('ovenglass'), elements: dressed.elements }, solids, player, ambience, rightHandBusy, handTaken: () => drinks.hand });
 const sink = new KitchenSink({ scene, shop: assets.shop, ambience });
 const droplets = new Droplets(scene);
 const drinks = new Drinks({ scene, camera, shop: assets.shop, fridges, solids, player, ambience, droplets, steam: kitchen.steam, rightHandBusy, handTaken: () => kitchen.hand });
@@ -451,6 +451,7 @@ const extinguisher = new Extinguisher({ scene, camera, renderer, view, model: as
 const fryer = new Fryer({ shop: assets.shop, smallProps: dressed.small, camera, ambience, steam: kitchen.steam, droplets });
 const pastimes = new Pastimes({ scene, shop: assets.shop, backroom: assets.backroom, solids, ambience });
 const scraps = new Scraps({ flakes: slicer.flakes, surfaces, solids, kitchen, sink, ambience, pools: [...washroom.pools, ...fryer.pools] });
+Object.assign(kitchen.tumble, { scraps, drinks, spits: surfaces });
 const tongs = new Tongs({ scene, camera, slicer, scraps, solids, ambience });
 const bin = new Bin({ scene, ambience, hands: [tongs, kitchen, drinks] });
 tongs.bin = bin;

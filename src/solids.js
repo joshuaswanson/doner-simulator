@@ -106,6 +106,22 @@ export class Solids {
     }
   }
 
+  /** Every fixed triangle that reaches over this patch of floor, once each. */
+  *near(x0, z0, x1, z1) {
+    const [c0, r0, c1, r1] = [this.column(x0), this.row(z0), this.column(x1), this.row(z1)];
+    const seen = new Set();
+    for (let row = r0; row <= r1; row++) {
+      for (let column = c0; column <= c1; column++) {
+        const cell = row * COLUMNS + column;
+        for (let i = this.starts[cell]; i < this.starts[cell + 1]; i++) {
+          if (seen.has(this.members[i])) continue;
+          seen.add(this.members[i]);
+          yield this.corners(this.members[i]);
+        }
+      }
+    }
+  }
+
   *inCell(cell) {
     for (let i = this.starts[cell]; i < this.starts[cell + 1]; i++) yield this.corners(this.members[i]);
   }

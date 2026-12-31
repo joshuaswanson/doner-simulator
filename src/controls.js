@@ -38,6 +38,7 @@ export class Controls {
     const ray = this.slicer.castFrom(pointer).clone();
     const everything = [this.slicer, this.kitchen, this.extinguisher, this.tongs, ...this.places].flatMap((place) => place.under(ray) ?? []);
     const found = this.extinguisher.held ? everything.filter(({ swings, act, hook, spray }) => spray || hook || (swings && act)) : everything;
+    if (found.some(({ drops }) => drops)) return found.filter(({ vessel, act, press }) => !vessel && (act || press)).sort((a, b) => a.distance - b.distance)[0];
     found.sort((a, b) => a.distance - b.distance);
     const nearest = found.some(({ meat }) => meat) ? found.find(({ meat, swings, act }) => meat || (swings && act)) : found[0];
     return nearest?.act || nearest?.press ? nearest : null;

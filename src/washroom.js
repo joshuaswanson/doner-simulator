@@ -156,9 +156,9 @@ export class Washroom {
       { box: pickBox([0.155, 0.19, 0.05], [shapes.toilet.x - 0.046, 1.012, plate]), act: () => this.flushToilet(0), reach: 2.0 },
       { box: pickBox([0.110, 0.19, 0.05], [shapes.toilet.x + 0.0865, 1.012, plate]), act: () => this.flushToilet(1), reach: 2.0 },
       { box: this.soap.box, act: () => this.soap.push(), reach: 1.8 },
-      { box: pickBox([0.38, 0.40, 0.54], [shapes.toilet.x, 0.22, -(shapes.toilet.wall - 0.27)]), act: () => this.flushToilet(0), reach: 2.0 },
-      { box: pickBox([0.34, 0.92, 0.36], [shapes.urinal.x + 0.01, 1.0, -shapes.urinal.y]), act: () => this.urinalFlush.start(), reach: 1.8 },
-      { box: pickBox([0.36, 0.30, 0.46], [2.82, 0.88, -shapes.sink.y]), act: () => this.faucet.toggle(), reach: 1.8 },
+      { box: pickBox([0.38, 0.40, 0.54], [shapes.toilet.x, 0.22, -(shapes.toilet.wall - 0.27)]), act: () => this.flushToilet(0), reach: 2.0, vessel: true },
+      { box: pickBox([0.34, 0.92, 0.36], [shapes.urinal.x + 0.01, 1.0, -shapes.urinal.y]), act: () => this.urinalFlush.start(), reach: 1.8, vessel: true },
+      { box: pickBox([0.36, 0.30, 0.46], [2.82, 0.88, -shapes.sink.y]), act: () => this.faucet.toggle(), reach: 1.8, vessel: true },
     ];
     this.caster = new THREE.Raycaster();
     this.nextDrip = 2;
@@ -231,8 +231,8 @@ export class Washroom {
       if (hit && (!nearest || hit.distance < nearest.distance)) nearest = { distance: hit.distance, target };
     }
     if (!nearest) return null;
-    const { act, reach, swings } = nearest.target;
-    return { distance: nearest.distance, act: nearest.distance < reach ? act : null, swings };
+    const { act, reach, swings, vessel } = nearest.target;
+    return { distance: nearest.distance, act: nearest.distance < reach ? act : null, swings, vessel };
   }
 
   pressButtons(dt) {

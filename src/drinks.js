@@ -283,11 +283,15 @@ export class Drinks {
     return !this.fridges.doors[slot.cabinet].shut;
   }
 
+  /** Every drink within reach that is not in the hand or on its way into the bin. */
+  standing() {
+    return [...this.slots.flatMap((slot) => (slot.drink && this.reachable(slot) ? [slot.drink] : [])), ...this.loose.filter((drink) => !drink.slot && !drink.thrown && drink !== this.hand)];
+  }
+
   /** The nearest drink along the ray with its distance. */
   pointed(ray) {
-    const stood = [...this.slots.flatMap((slot) => (slot.drink && this.reachable(slot) ? [slot.drink] : [])), ...this.loose.filter((drink) => !drink.slot && !drink.thrown && drink !== this.hand)];
     let nearest = null;
-    for (const drink of stood) {
+    for (const drink of this.standing()) {
       const distance = this.meet(ray, drink);
       if (distance < (nearest?.distance ?? REACH)) nearest = { drink, distance };
     }
