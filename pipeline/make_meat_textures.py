@@ -67,8 +67,8 @@ def stack(mm):
                 line = line + size * mm * np.sin(k * x[on] + a) * np.cos(m * 2 * np.pi * y * mm / H + b)
             line += ragged(width, ((60, 0.10), (16, 0.05))) * thick
             taper = (1 - np.abs(along) ** 3.2) ** 0.55
-            upper = thick * taper * (1 + ragged(width, ((26, 0.12), (7, 0.07), (2, 0.045)))) + 1
-            lower = thick * taper * (1.12 + ragged(width, ((22, 0.16), (6, 0.10), (2, 0.06)))) + 1
+            upper = thick * taper * (1 + ragged(width, ((40, 0.13), (14, 0.045), (4, 0.012)))) + 1
+            lower = thick * taper * (1.12 + ragged(width, ((36, 0.16), (13, 0.055), (4, 0.015)))) + 1
             tall = int(thick * 2.6 + 4)
             top = int(line.min()) - tall
             rows = np.arange(top, int(line.max()) + tall)[:, None]
@@ -118,13 +118,13 @@ def cut():
     color = np.broadcast_to(pale, (H, W, 3)).copy()
     color = mix(color, rosy, np.clip(0.45 + kind(0.35) + 0.22 * lumps, 0, 1))
     color = mix(color, grey, np.clip(kind(0.4) + 0.15 * crumb, 0, 1) * 0.8)
-    color *= (1 + 0.10 * fibres + 0.022 * crumb + kind(0.08) + 0.07 * lumps)[..., None]
+    color *= (1 + 0.060 * fibres + 0.045 * crumb + kind(0.08) + 0.07 * lumps)[..., None]
     color = mix(color, [0.86, 0.75, 0.59], fat * 0.6)
     color = mix(color, [0.60, 0.29, 0.13], np.clip(step(0.55, 0.95, across) * step(-0.6, 1.1, parted) * 0.75, 0, 1))
     color = mix(color, [0.22, 0.10, 0.06], np.clip(gap + 0.85 * torn, 0, 1) * 0.85)
     for tint, at, share in (([0.60, 0.17, 0.06], 2.9, 0.6), ([0.12, 0.08, 0.06], 3.1, 0.7)):
         color = mix(color, tint, step(at, at + 0.4, field(0.8, low=150, high=700)) * share)
-    height = 0.24 * fibres + 0.60 * lumps + 0.03 * crumb + kind(0.35) + 0.2 * fat - 2.2 * gap - 1.5 * torn - 0.5 * seam
+    height = 0.10 * fibres + 0.70 * lumps + 0.07 * crumb + kind(0.35) + 0.2 * fat - 2.2 * gap - 1.5 * torn - 0.5 * seam
     cavity = np.exp(-np.clip((blur(height, 5) - height) * 0.42, 0, 1.3) - np.clip((blur(height, 18) - height) * 0.25, 0, 1.0))
     detail = blur(height, 1.2) * 3.2
     dx, dy = np.roll(detail, -1, 1) - np.roll(detail, 1, 1), np.roll(detail, -1, 0) - np.roll(detail, 1, 0)
@@ -137,26 +137,30 @@ def cut():
 
 
 def meat():
-    MM = W / 1150
+    global H
+    H = 5120
+    MM = W / 575
     height, owner, across, count = stack(MM)
-    height = np.maximum(height, blur(height, 9) - 3.5)
+    height = np.maximum(height, blur(height, 18) - 3.5)
     kind = lambda spread: (rng.standard_normal(count) * spread).astype(np.float32)[owner]
     pick = rng.integers(0, 4, count)[owner]
     yy, xx = np.mgrid[0:H, 0:W].astype(np.float32)
     swirl = [yy + 15 * field(2.4, low=8, high=110) + kind(300), xx + 13 * field(2.4, low=8, high=110) + kind(900)]
     fibres = np.zeros((H, W), np.float32)
-    for k, (turn, stretch) in enumerate(((4, (5, 1)), (-16, (4, 1)), (24, (3.4, 1)), (60, (1.8, 1)))):
-        strands = ndimage.map_coordinates(field(1.2, stretch, low=40, high=900, turn=turn), swirl, order=1, mode="grid-wrap")
+    for k, (turn, stretch) in enumerate(((4, (7, 1)), (-14, (6, 1)), (20, (5, 1)), (50, (3, 1)))):
+        strands = ndimage.map_coordinates(field(0.9, stretch, low=130, high=1700, turn=turn), swirl, order=1, mode="grid-wrap")
         fibres = np.where(pick == k, strands, fibres)
-    crumb, fine = field(0.9, low=110, high=1100), field(0.4, low=300)
+    crumb, fine = field(0.9, low=110, high=2640), field(0.4, low=300)
     lumps, knobs = field(1.6, (1.5, 1), low=14, high=240), field(1.5, (1.3, 1), low=34, high=300)
     seam = step(0.62, 0.98, across)
 
     patches = field(2.4, (1.7, 1), low=3, high=60)
-    exposed = height - blur(height, 34)
+    exposed = height - blur(height, 68)
     lip = step(0.40, 0.78, across) * step(1.0, 0.90, across) * step(-1.0, 1.0, exposed)
-    roast = 0.45 + 0.125 * patches + 0.085 * exposed + kind(0.085) + 0.05 * lumps + 0.055 * knobs + 0.022 * fibres + 0.04 * crumb + 0.15 * lip - 0.10 * seam
+    roast = 0.45 + 0.125 * patches + 0.085 * exposed + kind(0.085) + 0.05 * lumps + 0.055 * knobs + 0.025 * fibres + 0.04 * crumb + 0.15 * lip - 0.10 * seam
     roast = np.clip(roast, 0, 1)
+    crackle = 1 - np.abs(field(1.3, (1.4, 1), low=60, high=900)) * 1.6
+    crackle = step(0.35, 0.95, crackle)
     char = step(0.73, 0.96, roast + 0.05 * crumb)
 
     fatty = (rng.random(count) < 0.11)[owner] * step(1.0, -0.6, across * 1.4 - 0.4)
@@ -164,33 +168,35 @@ def meat():
     rind = (rng.random(count) < 0.30)[owner] * step(0.55, 0.72, across) * step(1.0, 0.84, across) * step(-0.6, 0.7, lumps)
     fat = np.clip(np.maximum.reduce([fatty * 0.85 * step(-1.6, 0.2, lumps), marbling * 0.65, rind * 0.85]) * (1 - step(0.60, 0.84, roast)), 0, 1)
 
-    tears = step(2.0, 2.9, field(1.4, (3.0, 1), low=40, high=500, turn=-6) - 0.25 * exposed)
-    pores = step(2.2, 3.0, field(0.8, low=170, high=700))
+    tears = step(2.0, 2.9, field(1.4, (3.0, 1), low=40, high=1200, turn=-6) - 0.25 * exposed)
+    pores = step(2.2, 3.0, field(0.8, low=170, high=1680))
     blister = char * np.clip(crumb, -0.3, 2.4)
-    height = height + 0.13 * fibres + 0.42 * lumps + 0.36 * knobs + 0.085 * crumb + 0.035 * fine + 0.34 * blister - 1.1 * tears - 0.5 * pores + 0.25 * fat
+    height = height - 0.30 * char * crackle + 0.05 * field(0.2, low=700)
+    height = height + 0.075 * fibres + 0.50 * lumps + 0.50 * knobs + 0.17 * crumb + 0.035 * fine + 0.34 * blister - 1.1 * tears - 0.5 * pores + 0.25 * fat
 
     stops = np.array([0, 0.24, 0.44, 0.60, 0.76, 0.90, 1.0])
     shades = np.array([[0.63, 0.44, 0.34], [0.72, 0.49, 0.33], [0.70, 0.43, 0.24], [0.56, 0.30, 0.145], [0.36, 0.165, 0.08], [0.17, 0.082, 0.050], [0.085, 0.055, 0.042]])
     color = np.stack([np.interp(roast, stops, shades[:, c]) for c in range(3)], -1).astype(np.float32)
-    color *= (1 + 0.055 * fibres + 0.045 * fine + kind(0.05))[..., None]
+    color *= (1 + 0.060 * fibres + 0.085 * crumb + 0.05 * fine + kind(0.05))[..., None]
     pink = step(0.36, 0.12, roast) * step(-0.4, 1.0, lumps)
     color = mix(color, [0.68, 0.40, 0.34], pink * 0.45)
-    color = mix(color, [0.90, 0.76, 0.55], fat * 0.72)
+    color = mix(color, [0.90, 0.76, 0.55], fat * np.clip(0.55 + 0.22 * fibres, 0.1, 0.9))
     glaze = step(0.2, 1.7, field(2.0, (1, 0.5), low=6, high=160)) * step(0.35, 0.6, roast) * (1 - char)
     color = mix(color, color * np.array([1.05, 0.80, 0.55], np.float32), glaze * 0.55)
     color = mix(color, [0.15, 0.115, 0.095], char * step(0.8, 2.0, crumb) * 0.55)
+    color = mix(color, [0.30, 0.135, 0.065], char * crackle * 0.55)
     color = mix(color, [0.07, 0.035, 0.028], np.clip(tears + 0.8 * pores, 0, 1) * 0.72)
     for tint, at, share in (([0.56, 0.13, 0.05], 3.05, 0.65), ([0.075, 0.052, 0.045], 3.0, 0.85), ([0.24, 0.25, 0.10], 3.25, 0.7)):
-        color = mix(color, tint, step(at, at + 0.35, field(0.7, low=210, high=800)) * share)
+        color = mix(color, tint, step(at, at + 0.35, field(0.7, low=210, high=1920)) * share)
 
-    hollow = np.clip((blur(height, 5) - height) * 0.35, 0, 1.2) + np.clip((blur(height, 16) - height) * 0.26, 0, 1.6) + np.clip((blur(height, 48) - height) * 0.13, 0, 1.2)
+    hollow = np.clip((blur(height, 10) - height) * 0.35, 0, 1.2) + np.clip((blur(height, 32) - height) * 0.26, 0, 1.6) + np.clip((blur(height, 96) - height) * 0.13, 0, 1.2)
     cavity = np.exp(-hollow)
     color *= (0.42 + 0.58 * cavity)[..., None]
 
     grease = np.clip(0.45 + 0.30 * field(2.2, low=5, high=200) + 0.55 * fat + 0.28 * glaze - 0.75 * char, 0, 1)
     rough = np.clip(0.74 - 0.44 * grease + 0.05 * crumb + 0.16 * char, 0.20, 0.95)
 
-    detail = (height - 0.72 * blur(height, 12)) * MM
+    detail = (height - 0.72 * blur(height, 24)) * MM
     dx, dy = np.roll(detail, -1, 1) - np.roll(detail, 1, 1), np.roll(detail, -1, 0) - np.roll(detail, 1, 0)
     normal = np.stack([-dx * 0.34, dy * 0.34, np.ones_like(dx)], -1)
     normal /= np.linalg.norm(normal, axis=-1, keepdims=True)
@@ -198,7 +204,7 @@ def meat():
     write("meat_diff", color)
     write("meat_nor", normal * 0.5 + 0.5)
     write("meat_rough", np.stack([cavity, rough, np.zeros_like(rough)], -1), (W // 2, H // 2))
-    shape = blur(height, 4.5)[2::4, 2::4]
+    shape = blur(height, 9)[2::4, 2::4]
     np.save(OUT / "meat_height.npy", np.clip((shape - shape.mean()) / 1000, -0.008, 0.008).astype(np.float32))
     print("slices", count, "relief mm", shape.std())
 

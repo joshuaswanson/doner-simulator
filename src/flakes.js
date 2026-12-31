@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { inHandDepth, inHandHead, inHandUniforms } from './inhand.js';
 import { bendGlsl } from './limp.js';
+import { doneness } from './meat.js';
 
 const PER_SHAPE = 250;
 const SHAPES = 6;
@@ -86,7 +87,8 @@ function flakeGeometry(seed) {
 }
 
 const meatPattern = /* glsl */ `
-  varying float vCrust; varying vec4 vGlow; varying float vTone; varying vec2 vSpot;
+  ${doneness}
+  varying float vCooked; varying float vCrust; varying vec4 vGlow; varying float vTone; varying vec2 vSpot;
   float hashed( vec2 p ) { vec3 q = fract( p.xyx * 0.1031 ); q += dot( q, q.yzx + 33.33 ); return fract( ( q.x + q.y ) * q.z ); }
   float grainy( vec2 p ) {
     vec2 i = floor( p ), f = fract( p );
@@ -110,27 +112,27 @@ function flakeMaterial({ crust, crustRelief, face, relief }) {
   material.onBeforeCompile = (shader) => {
     Object.assign(shader.uniforms, inHandUniforms, skins);
     shader.vertexShader = shader.vertexShader
-      .replace('#include <common>', `#include <common>\n${inHandHead}\n${bendGlsl}\nattribute vec3 flex; attribute float carried; attribute float crust; attribute vec2 spot; attribute vec4 glow; attribute float tone; varying float vCrust; varying vec4 vGlow; varying float vTone; varying vec2 vSpot;`)
+      .replace('#include <common>', `#include <common>\n${inHandHead}\n${bendGlsl}\nattribute vec3 flex; attribute float carried; attribute float crust; attribute vec2 spot; attribute vec4 glow; attribute float tone; attribute float cooked; varying float vCooked; varying float vCrust; varying vec4 vGlow; varying float vTone; varying vec2 vSpot;`)
       .replace('#include <beginnormal_vertex>', /* glsl */ `#include <beginnormal_vertex>
         vec3 sized = max( vec3( length( instanceMatrix[ 0 ].xyz ), length( instanceMatrix[ 1 ].xyz ), length( instanceMatrix[ 2 ].xyz ) ), 1e-4 );
         vec3 bent = position * sized;
         bend( bent, objectNormal, ${PIECE_LENGTH} * sized.x, flex );`)
       .replace('#include <begin_vertex>', 'vec3 transformed = bent / sized;')
-      .replace('#include <project_vertex>', `#include <project_vertex>${inHandDepth('carried')}\nvCrust = crust; vGlow = glow; vTone = tone; vSpot = spot;`);
+      .replace('#include <project_vertex>', `#include <project_vertex>${inHandDepth('carried')}\nvCrust = crust; vGlow = glow; vTone = tone; vCooked = cooked; vSpot = spot;`);
     shader.fragmentShader = shader.fragmentShader
       .replace('#include <common>', `#include <common>\n${meatPattern}`)
       .replace('#include <map_fragment>', /* glsl */ `
         vec2 inMillimetres = vec2( vSpot.x * 42.0, vSpot.y * 8.0 );
-        vec2 onCrust = inMillimetres / vec2( 1150.0, 740.0 ) + vec2( vTone * 7.31, vTone * 3.77 );
+        vec2 onCrust = inMillimetres / vec2( 575.0, 719.0 ) + vec2( vTone * 7.31, vTone * 3.77 );
         vec2 onCut = inMillimetres / vec2( 575.0, 359.0 ) + vec2( vTone * 5.13, vTone * 9.41 );
         vec3 section = texture2D( cutRelief, onCut ).rgb;
         float blotch = cloudy( inMillimetres * 0.16 + vTone * 40.0 );
         float rim = smoothstep( 0.70, 1.02, max( abs( vSpot.y ), abs( vSpot.x ) * 2.0 ) + ( blotch - 0.5 ) * 0.5 );
-        float browned = clamp( vCrust * smoothstep( 0.18, 0.34, blotch + 0.22 * vTone ) + rim * 0.55, 0.0, 1.0 );
+        float browned = clamp( vCrust * smoothstep( 0.18, 0.34, blotch + 0.22 * vTone ) + rim * 0.55, 0.0, 1.0 ) * smoothstep( 0.45, 0.85, vCooked + 0.3 * ( blotch - 0.5 ) );
         vec3 inner = texture2D( cutFace, onCut ).rgb;
         vec3 seared = texture2D( crustFace, onCrust ).rgb;
         float juice = smoothstep( 0.46, 0.72, cloudy( inMillimetres * 0.22 + 30.0 + vTone * 17.0 ) );
-        diffuseColor.rgb = mix( inner * mix( vec3( 1.0 ), vec3( 0.86, 0.70, 0.56 ), 0.35 + 0.5 * vTone ), seared, browned );
+        diffuseColor.rgb = mix( cookedThrough( inner, 1.0 - clamp( vCooked * ( 0.8 + 0.3 * vTone ), 0.0, 1.0 ) ), seared, browned );
         diffuseColor.rgb *= ( 0.35 + 0.65 * section.b ) * ( 1.0 - 0.16 * juice );`)
       .replace('#include <roughnessmap_fragment>', 'float roughnessFactor = mix( 0.62, 0.24, juice );')
       .replace('#include <normal_fragment_maps>', /* glsl */ `#include <normal_fragment_maps>
@@ -161,6 +163,7 @@ export class Flakes {
       mesh.geometry.setAttribute('glow', new THREE.InstancedBufferAttribute(new Float32Array(PER_SHAPE * 4), 4));
       mesh.geometry.setAttribute('flex', new THREE.InstancedBufferAttribute(new Float32Array(PER_SHAPE * 3), 3));
       mesh.geometry.setAttribute('carried', new THREE.InstancedBufferAttribute(new Float32Array(PER_SHAPE), 1));
+      mesh.geometry.setAttribute('cooked', new THREE.InstancedBufferAttribute(new Float32Array(PER_SHAPE), 1));
       mesh.geometry.setAttribute('tone', new THREE.InstancedBufferAttribute(new Float32Array(PER_SHAPE), 1));
       scene.add(mesh);
       return { mesh, next: 0, pieces: [] };
@@ -204,7 +207,7 @@ export class Flakes {
     return row * GRID + column;
   }
 
-  add(surface, point, outward, { size, length }) {
+  add(surface, point, outward, { size, length, cooked }) {
     const shape = this.shapes[this.turn++ % SHAPES];
     const index = shape.next;
     shape.next = (shape.next + 1) % PER_SHAPE;
@@ -237,6 +240,8 @@ export class Flakes {
     this.flex(piece);
     shape.mesh.geometry.getAttribute('tone').setX(index, Math.random());
     shape.mesh.geometry.getAttribute('tone').needsUpdate = true;
+    shape.mesh.geometry.getAttribute('cooked').setX(index, cooked);
+    shape.mesh.geometry.getAttribute('cooked').needsUpdate = true;
     this.paint(shape, piece, 1);
     this.show(piece, false);
     return piece;

@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { PIECE_LENGTH } from './flakes.js';
 import { carriedInFront, drawBack } from './inhand.js';
-import { BLADE_RADIUS } from './meat.js';
+import { BLADE_RADIUS, PALE_DEPTH } from './meat.js';
 import { directlyOver } from './pointing.js';
 
 const REACH = 1.75;
@@ -208,7 +208,7 @@ export class Slicer {
 
   lay({ surface, angle, y }, time) {
     const height = THREE.MathUtils.clamp(y, BLADE_RADIUS * 0.6, surface.height - BLADE_RADIUS * 0.5);
-    const { radius, slope } = surface.contact(angle, height, time);
+    const { radius, slope, depth } = surface.contact(angle, height, time);
     const outward = new THREE.Vector3(Math.cos(angle), 0, -Math.sin(angle));
     const normal = outward.clone().addScaledVector(new THREE.Vector3(0, 1, 0), -slope).normalize();
     this.goal.position.copy(surface.axis).addScaledVector(outward, radius + 0.001);
@@ -221,7 +221,7 @@ export class Slicer {
     this.goal.quaternion.setFromRotationMatrix(this.basis.makeBasis(side, up, normal));
     const free = right.addScaledVector(outward, -right.dot(outward)).setY(0).normalize().negate();
     this.goal.position.addScaledVector(normal, this.sunkBy(surface, this.goal));
-    this.contactFrame = { outward, normal, up, height, free };
+    this.contactFrame = { depth, outward, normal, up, height, free };
   }
 
   /** How far the shaver sinks into the bumps around the cut when posed like this. */
@@ -237,16 +237,17 @@ export class Slicer {
   }
 
   cut({ surface, angle }, dt, time) {
-    const { outward, height } = this.contactFrame;
+    const { outward, height, depth } = this.contactFrame;
+    const cooked = 1 - THREE.MathUtils.clamp(depth / PALE_DEPTH, 0, 1);
     const removed = surface.shave(angle, height, time);
     this.volume = Math.min(this.volume + removed, 40);
     this.allowance = Math.min(this.allowance + dt * MOST_FLAKES_PER_SECOND, 2);
-    this.growStrips({ surface, outward, removed }, dt, time);
+    this.growStrips({ surface, outward, removed, cooked }, dt, time);
     while (this.volume > FLAKE_VOLUME && this.allowance >= 1) {
       this.volume -= FLAKE_VOLUME * (0.7 + Math.random() * 0.7);
       this.allowance -= 1;
       const size = 0.65 + Math.random() * 0.60;
-      const piece = this.flakes.add(surface, this.goal.position, outward, { size, length: PIECE_LENGTH * size });
+      const piece = this.flakes.add(surface, this.goal.position, outward, { size, length: PIECE_LENGTH * size, cooked });
       const aside = THREE.MathUtils.lerp(STRIPS.clearOfNeck[0], STRIPS.clearOfNeck[2], Math.random());
       this.letSlip(piece, this.tuckUnder(piece, aside, (Math.random() - 0.5) * 0.3, piece.length * 0.8), 11);
     }
@@ -254,13 +255,13 @@ export class Slicer {
   }
 
   /** Meat that keeps feeding the blade peels off in strips, each hanging on until it is too long or the cut ends. */
-  growStrips({ surface, outward, removed }, dt, time) {
+  growStrips({ surface, outward, removed, cooked }, dt, time) {
     this.sinceStrip += dt;
     this.unfed = removed ? 0 : (this.unfed ?? 0) + dt;
     this.breakOff(({ piece, limit }) => piece.surface !== surface || piece.length >= limit || this.unfed > STRIPS.starved);
     if (removed && this.strips.length < STRIPS.most && this.sinceStrip > STRIPS.apart) {
       this.sinceStrip = 0;
-      const piece = this.flakes.add(surface, this.goal.position, outward, { size: 0.80 + Math.random() * 0.35, length: 0.006 });
+      const piece = this.flakes.add(surface, this.goal.position, outward, { size: 0.80 + Math.random() * 0.35, length: 0.006, cooked });
       piece.hanging = true;
       const taken = this.strips.map(({ slot }) => slot);
       this.strips.push({

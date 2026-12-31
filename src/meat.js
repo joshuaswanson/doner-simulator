@@ -204,6 +204,18 @@ export class MeatSurface {
   }
 }
 
+/** How far under the crust the meat has hardly been cooked, in metres. */
+export const PALE_DEPTH = 0.030;
+
+/** Cut meat from just under the crust (0) to where the heat has not reached (1). */
+export const doneness = /* glsl */ `
+  vec3 cookedThrough( vec3 cut, float deep ) {
+    float grey = dot( cut, vec3( 0.35, 0.45, 0.20 ) );
+    vec3 roasted = cut * vec3( 0.66, 0.49, 0.37 );
+    vec3 pale = mix( vec3( grey ), cut, 0.55 ) * vec3( 1.40, 1.32, 1.24 );
+    vec3 raw = mix( vec3( grey ), cut, 0.40 ) * vec3( 1.62, 1.42, 1.38 );
+    return deep < 0.5 ? mix( roasted, pale, deep * 2.0 ) : mix( pale, raw, deep * 2.0 - 1.0 );
+  }`;
 const CUT_TILE = { around: 2, up: 0.359 };
 
 export const meatShader = {
@@ -230,6 +242,7 @@ export const meatShader = {
   position: /* glsl */ `
     if ( crust > 0.02 ) transformed.xz *= min( crust, stand ) / crust;`,
   fragmentHead: /* glsl */ `
+    ${doneness}
     uniform sampler2D cuts;
     uniform sampler2D cutFace;
     uniform sampler2D cutRelief;
@@ -246,13 +259,15 @@ export const meatShader = {
     vec2 meatAt = vec2( atan( - vMeat.z, vMeat.x ) / 6.28318531, vMeat.y / spitHeight );
     vec2 cutHere = textureLod( cuts, meatAt, 0.0 ).rg;
     vec2 cutUv = vec2( meatAt.x * ${CUT_TILE.around}.0, vMeat.y / ${CUT_TILE.up} );
-    vec2 cutDx = vec2( dFdx( vMapUv.x ) * ${CUT_TILE.around}.0, dFdx( cutUv.y ) ), cutDy = vec2( dFdy( vMapUv.x ) * ${CUT_TILE.around}.0, dFdy( cutUv.y ) );
+    vec2 cutDx = vec2( dFdx( vMapUv.x ), dFdx( cutUv.y ) ), cutDy = vec2( dFdy( vMapUv.x ), dFdy( cutUv.y ) );
     vec3 section = textureGrad( cutRelief, cutUv, cutDx, cutDy ).rgb;
     float ragged = ( texture2D( roughnessMap, vMapUv ).r - 0.72 ) * 0.0030;
     float shaved = smoothstep( 0.0002, 0.0010, vMeat.w - cutHere.r + ragged ) * smoothstep( - 390.0, - 250.0, cutHere.g );
     if ( shaved > 0.001 ) {
       float fresh = exp( - max( cutTime - cutHere.g, 0.0 ) / ${REBROWN_SECONDS}.0 );
       vec3 juicy = textureGrad( cutFace, cutUv, cutDx, cutDy ).rgb;
+      float deep = clamp( ( vMeat.w - cutHere.r ) / ${PALE_DEPTH.toFixed(3)}, 0.0, 1.0 );
+      juicy = cookedThrough( juicy, deep );
       vec3 seared = mix( juicy * vec3( 0.50, 0.34, 0.24 ), diffuseColor.rgb, 0.45 );
       float singed = smoothstep( 0.55, 1.0, 1.0 - fresh + 0.35 * ( section.b - 0.5 ) );
       diffuseColor.rgb = mix( diffuseColor.rgb, mix( seared, juicy, clamp( fresh - 0.3 * singed, 0.0, 1.0 ) ), shaved );
@@ -264,14 +279,14 @@ export const meatShader = {
     float running = smoothstep( 0.60, 0.86, mtGrain( vec2( skin.x * 120.0, skin.y * 7.0 + cutTime * 0.045 ) ) );
     juice = clamp( pooled * 0.75 + running * 0.45 + rawness * 0.35, 0.0, 1.0 );
     diffuseColor.rgb *= mix( vec3( 1.0 ), vec3( 0.86, 0.79, 0.72 ), juice );
-    vec3 morsel = texture2D( map, vMapUv * vec2( 5.0, 4.0 ) + 0.21 ).rgb;
+    vec3 morsel = texture2D( map, vMapUv * vec2( 2.5, 4.0 ) + 0.21 ).rgb;
     diffuseColor.rgb *= 0.80 + 0.46 * dot( morsel, vec3( 0.4, 0.4, 0.2 ) ) * ( 1.0 - 0.6 * shaved ) + 0.12 * shaved;`,
   roughness: /* glsl */ `
     hollow = mix( texture2D( roughnessMap, vRoughnessMapUv ).r, cutBumps.z, shaved );
     roughnessFactor = mix( roughnessFactor, 0.34, rawness * 0.8 );
     roughnessFactor = mix( roughnessFactor, 0.15, juice * 0.88 );`,
   relief: /* glsl */ `
-    vec2 grit = texture2D( normalMap, vNormalMapUv * vec2( 5.0, 4.0 ) + 0.21 ).xy * 2.0 - 1.0;
+    vec2 grit = texture2D( normalMap, vNormalMapUv * vec2( 2.5, 4.0 ) + 0.21 ).xy * 2.0 - 1.0;
     vec3 bumps = mix( mapN, vec3( cutBumps.xy * 1.5, 1.0 ), shaved );
     normal = normalize( tbn * vec3( bumps.xy + grit * 0.45 * ( 1.0 - 0.7 * juice ), bumps.z ) );`,
 };

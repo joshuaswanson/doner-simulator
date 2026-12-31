@@ -3,8 +3,8 @@ import { ALL_EXTENSIONS, EXTTextureWebP } from '@gltf-transform/extensions';
 import sharp from 'sharp';
 
 const LONGEST_SIDE = [
-  [/^meat_(diff|nor)/, 3072],
-  [/^meat_/, 1536],
+  [/^meat_(diff|nor)/, 3840],
+  [/^meat_/, 1920],
   [/^(menu_|window_lettering|door_lettering|poster|veg_diff|graffiti_(?!.*_nor)|shelves_|counter_|shaver_(cast|plate)_|shop_|loaf_|can_)/, 1024],
   [/./, 512],
 ];
