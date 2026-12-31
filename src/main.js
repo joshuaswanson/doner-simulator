@@ -22,6 +22,7 @@ import { MeatSurface } from './meat.js';
 import { Kitchen } from './kitchen.js';
 import { loadLightVolume, volume } from './lightvolume.js';
 import { lightNear } from './liquid.js';
+import { seeThrough } from './inhand.js';
 import { FloorMirror } from './mirror.js';
 import { Player } from './player.js';
 import { dustable } from './powder.js';
@@ -493,6 +494,7 @@ function frame(now) {
   dressed.broadcast?.update(time);
   grade.uniforms.time.value = time;
   if (shopVisible) mirror.render(renderer, scene, camera, dressed.unmirrored);
+  seeThrough(camera);
   renderer.setRenderTarget(view);
   renderer.render(scene, camera);
   renderer.setRenderTarget(null);

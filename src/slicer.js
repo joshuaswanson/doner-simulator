@@ -1,16 +1,25 @@
 import * as THREE from 'three';
 import { PIECE_LENGTH } from './flakes.js';
+import { carriedInFront } from './inhand.js';
 import { BLADE_RADIUS } from './meat.js';
 import { directlyOver } from './pointing.js';
 
 const REACH = 1.75;
 const DOCK_POSITION = new THREE.Vector3(0.36, 0.905, -2.06);
+const AT_DOCK = 0.10;
 const HANG_HEIGHT = 0.315;
 const CARRIED = new THREE.Vector3(0.20, -0.15, -0.42);
 const FLAKE_VOLUME = 1.4;
 const MOST_FLAKES_PER_SECOND = 16;
 const GUARD_RADIUS = 0.062;
-const STRIPS = { most: 3, apart: 0.28, starved: 0.2, shortest: 0.055, longest: 0.080, clearOfNeck: [0.016, 0.031, 0.045] };
+const TUCK = { radius: 0.040, behind: 0.0062, lean: 0.17 };
+const BITE = 0.001;
+const OUTLINE = [
+  ...Array.from({ length: 36 }, (_, i) => new THREE.Vector3(Math.cos((i / 36) * Math.PI * 2) * 0.0505, Math.sin((i / 36) * Math.PI * 2) * 0.0505, -0.001)),
+  ...Array.from({ length: 17 }, (_, i) => (i / 16) * Math.PI).map((turn) => new THREE.Vector3(Math.cos(turn) * 0.057, -Math.sin(turn) * 0.057, 0.001)),
+  ...[-0.08, -0.12, -0.16, -0.20, -0.24].flatMap((y) => [-0.02, 0.02].map((x) => new THREE.Vector3(x, y, 0.028))),
+];
+const STRIPS = { most: 3, apart: 0.28, starved: 0.2, shortest: 0.055, longest: 0.080, clearOfNeck: [0.016, 0.027, 0.038] };
 
 function pickBox(size, centre) {
   const box = new THREE.Mesh(new THREE.BoxGeometry(...size));
@@ -38,6 +47,7 @@ export class Slicer {
       if (!inTool) Object.assign(node.material, { metalness: 0.3, roughness: 0.75 }).color.multiplyScalar(0.35);
       this.materials.push({ material: node.material, inTool });
     });
+    this.carried = carriedInFront(this.materials.filter(({ inTool }) => inTool).map(({ material }) => material));
     scene.add(this.dock, this.tool);
     this.rest = {
       position: DOCK_POSITION.clone().add(new THREE.Vector3(0, HANG_HEIGHT, 0)),
@@ -124,21 +134,29 @@ export class Slicer {
     this.surfaces.forEach((surface) => (surface.uniforms.cutTime.value = time));
     const contact = this.pressing ? this.meatOn(this.castFrom(this.aim)) : null;
     let cutting = 0;
+    let laid = false;
     if (contact) {
       this.lay(contact, time);
       const near = this.tool.position.distanceTo(this.goal.position) < 0.035;
-      if (near) cutting = this.cut(contact, dt, time);
-      else this.breakOff(() => true);
+      laid = near;
+      if (!near) this.breakOff(() => true);
     } else if (this.held) {
       this.carry(time);
     } else {
       this.goal.position.copy(this.rest.position);
       this.goal.quaternion.copy(this.rest.quaternion);
     }
+    this.carried.value = !laid && (this.held || this.tool.position.distanceTo(this.rest.position) > AT_DOCK) ? 1 : 0;
     const ease = 1 - Math.exp(-(contact ? 17 : this.held ? 15 : 9) * dt);
     this.tool.position.lerp(this.goal.position, ease);
     this.tool.quaternion.slerp(this.goal.quaternion, ease);
-    if (this.pressing) this.tool.position.addScaledVector(new THREE.Vector3(Math.sin(time * 190), Math.sin(time * 233), Math.sin(time * 271)), cutting ? 0.00035 : 0.00015);
+    if (this.pressing) this.tool.position.addScaledVector(new THREE.Vector3(Math.sin(time * 190), Math.sin(time * 233), Math.sin(time * 271)), laid ? 0.00035 : 0.00015);
+    if (laid) {
+      const { normal } = this.contactFrame;
+      normal.set(0, 0, 1).applyQuaternion(this.tool.quaternion);
+      this.tool.position.addScaledVector(normal, this.sunkBy(contact.surface, this.tool));
+      cutting = this.cut(contact, dt, time);
+    }
     if (!contact) this.breakOff(() => true);
     this.ambience.motor(this.pressing, cutting);
     this.flakes.update(dt);
@@ -174,26 +192,41 @@ export class Slicer {
     const side = new THREE.Vector3().crossVectors(up, normal);
     this.goal.quaternion.setFromRotationMatrix(this.basis.makeBasis(side, up, normal));
     const free = right.addScaledVector(outward, -right.dot(outward)).setY(0).normalize().negate();
+    this.goal.position.addScaledVector(normal, this.sunkBy(surface, this.goal));
     this.contactFrame = { outward, normal, up, height, free };
   }
 
+  /** How far the shaver sinks into the bumps around the cut when posed like this. */
+  sunkBy(surface, { position, quaternion }) {
+    const point = new THREE.Vector3();
+    let deepest = 0;
+    for (const corner of OUTLINE) {
+      point.copy(corner).applyQuaternion(quaternion).add(position).sub(surface.axis);
+      if (point.y < 0 || point.y > surface.height) continue;
+      deepest = Math.max(deepest, surface.radiusAt(Math.atan2(-point.z, point.x), point.y) - Math.hypot(point.x, point.z));
+    }
+    return Math.max(0, deepest - BITE);
+  }
+
   cut({ surface, angle }, dt, time) {
-    const { outward, height, free } = this.contactFrame;
+    const { outward, height } = this.contactFrame;
     const removed = surface.shave(angle, height, time);
     this.volume = Math.min(this.volume + removed, 40);
     this.allowance = Math.min(this.allowance + dt * MOST_FLAKES_PER_SECOND, 2);
-    this.growStrips({ surface, outward, free, removed }, dt, time);
+    this.growStrips({ surface, outward, removed }, dt, time);
     while (this.volume > FLAKE_VOLUME && this.allowance >= 1) {
       this.volume -= FLAKE_VOLUME * (0.7 + Math.random() * 0.7);
       this.allowance -= 1;
+      const size = 0.65 + Math.random() * 0.60;
+      const piece = this.flakes.add(surface, this.goal.position, outward, { size, length: PIECE_LENGTH * size });
       const aside = THREE.MathUtils.lerp(STRIPS.clearOfNeck[0], STRIPS.clearOfNeck[2], Math.random());
-      this.flakes.spawn(surface, this.belowGuard(aside, 0.018 + Math.random() * 0.012), outward, free);
+      this.letSlip(piece, this.tuckUnder(piece, aside, (Math.random() - 0.5) * 0.3, piece.length * 0.8), 11);
     }
     return removed;
   }
 
   /** Meat that keeps feeding the blade peels off in strips, each hanging on until it is too long or the cut ends. */
-  growStrips({ surface, outward, free, removed }, dt, time) {
+  growStrips({ surface, outward, removed }, dt, time) {
     this.sinceStrip += dt;
     this.unfed = removed ? 0 : (this.unfed ?? 0) + dt;
     this.breakOff(({ piece, limit }) => piece.surface !== surface || piece.length >= limit || this.unfed > STRIPS.starved);
@@ -215,23 +248,29 @@ export class Slicer {
       const growth = this.unfed ? 0 : speed * dt;
       piece.length += growth;
       this.volume = Math.max(0, this.volume - (growth / PIECE_LENGTH) * FLAKE_VOLUME);
-      this.flakes.hang(piece, this.belowGuard(STRIPS.clearOfNeck[slot], 0), outward, free, 0.05 + Math.sin(time * 9 + phase) * 0.04);
-      Object.assign(strip, { outward, free });
+      strip.way = this.tuckUnder(piece, STRIPS.clearOfNeck[slot], 0.05 + Math.sin(time * 9 + phase) * 0.04, 0);
     }
   }
 
-  /** A point under the wire guard on the side the handle leaves open. */
-  belowGuard(aside, lower) {
-    const { outward, free } = this.contactFrame;
-    const point = this.tool.position.clone().addScaledVector(outward, 0.001).addScaledVector(free, aside);
-    point.y -= Math.sqrt(GUARD_RADIUS ** 2 - aside ** 2) + lower;
-    return point;
+  /** Puts a piece between blade and meat, on the side the handle leaves open; returns the way out past the wire guard. */
+  tuckUnder(piece, aside, sway, raised) {
+    const { outward, normal, free } = this.contactFrame;
+    const down = new THREE.Vector3(0, -1, 0).addScaledVector(normal, normal.y).normalize();
+    const depth = Math.sqrt(TUCK.radius ** 2 - aside ** 2);
+    const anchor = this.tool.position.clone().addScaledVector(free, aside).addScaledVector(down, depth - raised).addScaledVector(normal, -TUCK.behind - raised * TUCK.lean);
+    const along = down.clone().addScaledVector(normal, TUCK.lean).addScaledVector(free, sway).normalize();
+    this.flakes.tuck(piece, anchor, along, normal);
+    return { along, distance: Math.sqrt(GUARD_RADIUS ** 2 - aside ** 2) - depth + raised, outward, aside: free };
+  }
+
+  letSlip(piece, way, tumble) {
+    this.flakes.slip(piece, { ...way, tumble });
   }
 
   breakOff(done) {
     this.strips = this.strips.filter((strip) => {
-      if (!strip.free || !done(strip)) return true;
-      this.flakes.drop(strip.piece, strip.outward, strip.free, 5);
+      if (!strip.way || !done(strip)) return true;
+      this.letSlip(strip.piece, strip.way, 5);
       return false;
     });
   }

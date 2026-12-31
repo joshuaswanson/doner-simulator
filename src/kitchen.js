@@ -217,7 +217,10 @@ export class Kitchen {
   }
 
   update(dt, time, hovered) {
-    for (const loaf of this.batch.loaves) loaf.inviting = hovered?.loaf === loaf && hovered.over;
+    for (const loaf of this.batch.loaves) {
+      loaf.inviting = hovered?.loaf === loaf && hovered.over;
+      loaf.carried = loaf === this.hand;
+    }
     this.oven.inviting = Boolean(hovered?.door && hovered.over);
     this.knife.inviting = Boolean(hovered?.knife && hovered.over);
     this.oven.update(dt, time);

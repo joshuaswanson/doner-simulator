@@ -8,6 +8,7 @@ const PAN = { x0: 0.17, x1: 0.625, halfDepth: 0.245, y: 0.957 };
 const DISH = { radius: 0.15, y: 0.998 };
 const PIECE_THICKNESS = 0.0042;
 export const PIECE_LENGTH = 0.042;
+const TUCKED = 0.06;
 
 function flakeGeometry(seed) {
   const random = (() => {
@@ -147,8 +148,9 @@ export class Flakes {
       spin: new THREE.Vector3(),
       light,
       hanging: false,
+      slide: null,
+      curl: TUCKED,
       resting: false,
-      age: 0,
     };
     shape.pieces[index] = piece;
     shape.mesh.geometry.getAttribute('tone').setX(index, Math.random());
@@ -157,25 +159,19 @@ export class Flakes {
     return piece;
   }
 
-  spawn(surface, point, outward, aside) {
-    const size = 0.65 + Math.random() * 0.60;
-    const piece = this.add(surface, point.clone().addScaledVector(outward, 0.006), outward, { size, length: PIECE_LENGTH * size });
-    piece.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), outward).multiply(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), Math.PI / 2 + (Math.random() - 0.5)));
-    this.drop(piece, outward, aside, 11);
-  }
-
-  drop(piece, outward, aside, tumble) {
-    piece.hanging = false;
-    piece.velocity.copy(outward).multiplyScalar(0.03 + Math.random() * 0.13).addScaledVector(aside, Math.random() * 0.14).setY(-0.10 - Math.random() * 0.25);
-    piece.spin.set(Math.random() - 0.5, Math.random() - 0.5, Math.random() - 0.5).multiplyScalar(tumble);
-  }
-
-  /** Lets a strip dangle from the blade, curling away from the meat as it lengthens. */
-  hang(piece, anchor, outward, side, sway) {
-    const along = new THREE.Vector3(0, -1, 0).addScaledVector(outward, 0.06 + piece.length * 2).addScaledVector(side, sway).normalize();
-    const away = outward.clone().addScaledVector(along, -outward.dot(along)).normalize();
+  /** Lays a piece flat against the blade's underside, its top end at the anchor. */
+  tuck(piece, anchor, along, normal) {
+    const away = normal.clone().addScaledVector(along, -normal.dot(along)).normalize();
     piece.quaternion.setFromRotationMatrix(this.matrix.makeBasis(along, away, new THREE.Vector3().crossVectors(along, away)));
     piece.position.copy(anchor).addScaledVector(along, piece.length / 2);
+  }
+
+  /** Lets go of a tucked piece: it slides out until clear of the shaver, then curls up and tumbles. */
+  slip(piece, { along, distance, outward, aside, tumble }) {
+    piece.hanging = false;
+    piece.slide = { along, left: distance, speed: 0.12 + Math.random() * 0.2 };
+    piece.velocity.copy(outward).multiplyScalar(0.03 + Math.random() * 0.13).addScaledVector(aside, Math.random() * 0.14);
+    piece.spin.set(Math.random() - 0.5, Math.random() - 0.5, Math.random() - 0.5).multiplyScalar(tumble);
   }
 
   paint(shape, piece, openness) {
@@ -195,10 +191,9 @@ export class Flakes {
         const steps = Math.ceil(dt / 0.008);
         for (let i = 0; i < steps && !piece.settling && !piece.hanging; i++) this.fall(piece, dt / steps);
         if (piece.settling) this.settle(shape, piece, dt);
-        const emerged = Math.min(1, 0.35 + piece.age * 9);
-        this.scale.set((piece.length / PIECE_LENGTH) * emerged, piece.size * emerged, piece.size * emerged);
+        if (!piece.hanging && !piece.slide) piece.curl = Math.min(1, piece.curl + dt * 5);
+        this.scale.set(piece.length / PIECE_LENGTH, piece.size * piece.curl, piece.size);
         shape.mesh.setMatrixAt(piece.index, this.matrix.compose(piece.position, piece.quaternion, this.scale));
-        piece.age += dt;
       }
       if (moved) shape.mesh.instanceMatrix.needsUpdate = true;
     }
@@ -206,6 +201,15 @@ export class Flakes {
 
   fall(piece, dt) {
     const { position, velocity, surface, spin } = piece;
+    if (piece.slide) {
+      const { slide } = piece;
+      slide.speed += GRAVITY * dt;
+      position.addScaledVector(slide.along, slide.speed * dt);
+      slide.left -= slide.speed * dt;
+      if (slide.left > 0) return;
+      velocity.addScaledVector(slide.along, slide.speed);
+      piece.slide = null;
+    }
     velocity.y -= GRAVITY * dt;
     velocity.multiplyScalar(1 - 1.5 * dt);
     position.addScaledVector(velocity, dt);
@@ -217,7 +221,7 @@ export class Flakes {
     const y = position.y - surface.axis.y;
     if (y > 0 && y < surface.height) {
       const distance = Math.hypot(dx, dz) || 0.001;
-      const wall = surface.radiusAt(Math.atan2(-dz, dx), y) + 0.006;
+      const wall = surface.radiusAt(Math.atan2(-dz, dx), y) + 0.006 * piece.curl;
       if (distance < wall) {
         position.x = surface.axis.x + (dx / distance) * wall;
         position.z = surface.axis.z + (dz / distance) * wall;

@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { FullScreenQuad } from 'three/addons/postprocessing/Pass.js';
 import { lightAt } from './lightvolume.js';
+import { carriedInFront } from './inhand.js';
 import { useBakedLight } from './materials.js';
 import { directlyOver } from './pointing.js';
 import { settle, uploadPowder } from './powder.js';
@@ -99,6 +100,7 @@ export class Extinguisher {
     useBakedLight(rubber, 'volume');
     this.hose = new THREE.Mesh(new THREE.TubeGeometry(new THREE.LineCurve3(PORT, REST), 30, HOSE_RADIUS, 10), rubber);
     this.hose.frustumCulled = false;
+    this.carried = carriedInFront([...this.materials, rubber]);
     scene.add(this.body, this.nozzle, this.hose);
 
     this.box = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.60, 0.24));
@@ -304,6 +306,7 @@ export class Extinguisher {
     const quick = 1 - Math.exp(-(this.held ? 18 : 10) * dt);
     this.nozzle.position.lerp(this.tip.position, quick);
     this.nozzle.quaternion.slerp(this.tip.quaternion, quick);
+    this.carried.value = this.held || this.body.position.distanceTo(REST) > 0.25 ? 1 : 0;
     this.squeeze = THREE.MathUtils.lerp(this.squeeze, this.spraying ? 1 : 0, 1 - Math.exp(-24 * dt));
     this.lever.rotation.x = -this.squeeze * 0.19;
     if (this.held || this.body.position.distanceTo(REST) > 1e-4 || !this.settled) {

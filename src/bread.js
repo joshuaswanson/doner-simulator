@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { inHandDepth, inHandHead, inHandUniforms } from './inhand.js';
 import { useBakedLight } from './materials.js';
 
 export const LOAF = { radius: 0.092, height: 0.052, equator: 0.0145, hinge: -0.055, spacing: 0.0480 };
@@ -9,6 +10,8 @@ const vertexHead = /* glsl */ `
   attribute float toasted;
   attribute vec4 pose;
   attribute vec2 covered;
+  attribute float carried;
+  ${inHandHead}
   varying vec4 vPart;
   varying float vToasted;
   varying vec4 vPose;
@@ -58,8 +61,10 @@ function breadMaterial(source) {
   const light = material.onBeforeCompile;
   material.onBeforeCompile = (shader) => {
     light(shader);
+    Object.assign(shader.uniforms, inHandUniforms);
     shader.vertexShader = shader.vertexShader
       .replace('#include <common>', `#include <common>${vertexHead}`)
+      .replace('#include <project_vertex>', `#include <project_vertex>${inHandDepth('carried')}`)
       .replace('#include <beginnormal_vertex>', `#include <beginnormal_vertex>
         objectNormal.xy = turned( objectNormal.xy, bendAt( position ) );`)
       .replace('#include <begin_vertex>', `#include <begin_vertex>
@@ -87,7 +92,7 @@ export class Loaf {
   }
 
   renew() {
-    Object.assign(this, { toast: 0, heat: 0, slit: 0, gape: 0, gapeSpeed: 0, gapeGoal: 0, above: 0, below: 0, glow: 0, inviting: false, inOven: false, warmth: 0, powder: 0, support: null, stiffness: 11 });
+    Object.assign(this, { toast: 0, heat: 0, slit: 0, gape: 0, gapeSpeed: 0, gapeGoal: 0, above: 0, below: 0, glow: 0, inviting: false, inOven: false, warmth: 0, powder: 0, carried: false, support: null, stiffness: 11 });
   }
 
   get raw() {
@@ -146,7 +151,7 @@ export class LoafBatch {
     geometry.deleteAttribute('color');
     this.loaves = Array.from({ length: count }, (_, i) => new Loaf(i));
     this.attributes = {};
-    for (const [name, size] of [['toasted', 1], ['pose', 4], ['covered', 2]]) {
+    for (const [name, size] of [['toasted', 1], ['pose', 4], ['covered', 2], ['carried', 1]]) {
       this.attributes[name] = new THREE.InstancedBufferAttribute(new Float32Array(count * size), size).setUsage(THREE.DynamicDrawUsage);
       geometry.setAttribute(name, this.attributes[name]);
     }
@@ -162,7 +167,7 @@ export class LoafBatch {
   }
 
   update(dt) {
-    const { toasted, pose, covered } = this.attributes;
+    const { toasted, pose, covered, carried } = this.attributes;
     const size = new THREE.Vector3(1, 1, 1);
     for (const loaf of this.loaves) {
       const i = loaf.index;
@@ -171,11 +176,12 @@ export class LoafBatch {
       toasted.setX(i, loaf.toast);
       pose.setXYZW(i, loaf.gape, loaf.warmth, loaf.powder, loaf.glow);
       covered.setXY(i, loaf.below, loaf.above);
+      carried.setX(i, loaf.carried ? 1 : 0);
       const drop = loaf.support === null ? 1 : loaf.position.y - loaf.support;
       this.strength.setX(i, loaf.support === null ? 0 : 0.85 * Math.exp(-Math.max(drop, 0) * 26));
       const spread = 0.128 + Math.max(drop, 0) * 0.35;
       this.shadows.setMatrixAt(i, this.matrix.compose(new THREE.Vector3(loaf.position.x, (loaf.support ?? -5) + 0.0012, loaf.position.z), this.flat, new THREE.Vector3(spread, 1, spread)));
     }
-    for (const attribute of [toasted, pose, covered, this.strength, this.mesh.instanceMatrix, this.shadows.instanceMatrix]) attribute.needsUpdate = true;
+    for (const attribute of [toasted, pose, covered, carried, this.strength, this.mesh.instanceMatrix, this.shadows.instanceMatrix]) attribute.needsUpdate = true;
   }
 }
