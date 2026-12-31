@@ -144,7 +144,7 @@ export class Kitchen {
       return { loaf: column.loaves.at(-1), act: () => { this.hold(column.loaves.pop(), true); this.arrange(column); } };
     }
     if (this.hand?.raw && column.loaves.length < 6) {
-      return { loaf: column.loaves.at(-1), act: () => {
+      return { loaf: column.loaves.at(-1), puts: true, act: () => {
         const loaf = this.letGo();
         column.loaves.push(loaf);
         loaf.lay(column.x, column.y + (column.loaves.length - 1) * LOAF.spacing, column.z, Math.random() * 6);
@@ -157,14 +157,20 @@ export class Kitchen {
   boardTarget() {
     const loaf = this.onBoard;
     if (!loaf) {
-      return this.hand && { act: () => {
+      return this.hand && { puts: true, act: () => {
         this.onBoard = this.letGo();
         this.onBoard.lay(BOARD.x, BOARD.y, BOARD.z);
         Object.assign(this.onBoard, { below: 1, gapeGoal: this.onBoard.slit >= 1 ? 0.34 : 0 });
       } };
     }
-    if (this.knife.held && loaf.slit < 1) return { loaf, press: (pointer) => { this.aim.copy(pointer); this.cutting = true; } };
-    return this.hand || this.handTaken() ? null : { loaf, act: () => { this.onBoard = null; this.hold(loaf); } };
+    const cuttable = this.knife.held && loaf.slit < 1;
+    const free = !this.hand && !this.handTaken();
+    if (!cuttable && !free) return null;
+    return {
+      loaf,
+      ...(cuttable && { press: (pointer) => { this.aim.copy(pointer); this.cutting = true; } }),
+      ...(free && { act: () => { this.onBoard = null; this.hold(loaf); } }),
+    };
   }
 
   ovenTarget(ray) {
@@ -175,7 +181,7 @@ export class Kitchen {
     if (this.hand) {
       const point = this.hit(this.boxes.oven, ray)?.point;
       const slot = point && oven.freeSlot(point);
-      return slot ? { door: false, act: () => oven.place(this.letGo(), slot) } : toggle;
+      return slot ? { door: false, puts: true, act: () => oven.place(this.letGo(), slot) } : toggle;
     }
     if (pointed && !oven.fresh && !this.handTaken()) return { loaf: pointed.loaf, act: () => { const { loaf } = pointed; oven.remove(loaf); this.hold(loaf); } };
     return toggle;
@@ -243,9 +249,7 @@ export class Kitchen {
   }
 
   knifeTarget() {
-    return { knife: true, act: () => {
-      this.knife.toggle();
-    } };
+    return { knife: true, puts: this.knife.held, act: () => this.knife.toggle() };
   }
 
   /** The nearest bread-related thing along the ray, with its distance and what pressing it does. */

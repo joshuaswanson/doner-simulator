@@ -18,7 +18,6 @@ const HELD_ASIDE = new THREE.Vector3(-0.17, -0.215, -0.40);
 const HELD_TURN = new THREE.Quaternion().setFromEuler(new THREE.Euler(0.16, 0.10, -0.05));
 const LOOK_AGAIN_SECONDS = 0.07;
 const CARRIED_LOW = 0.30;
-const WITHIN_NOTHING_ELSE = 50;
 const MASS = { can: 0.35, bottle: 0.55, cup: 0.27 };
 const WIDEST = 0.0375;
 const OUT_OF_PLACE = 0.02;
@@ -377,12 +376,11 @@ export class Drinks {
     return { drink, from: onLid ? from : 0, distance: found.distance, act: () => (onLid ? this.open(drink) : this.take(drink)) };
   }
 
-  /** What is held can be put where the ray leads, and opened by tapping it or when nothing is in reach. */
+  /** What is held can be put where the ray leads, and opened by tapping it. */
   holdingUnder(ray) {
     if (this.hand.opened) return this.placeUnder(ray);
-    const act = () => this.open(this.hand);
     const distance = this.meet(ray, this.hand);
-    return Number.isFinite(distance) ? { distance, act } : this.placeUnder(ray) ?? { distance: WITHIN_NOTHING_ELSE, act };
+    return Number.isFinite(distance) ? { distance, act: () => this.open(this.hand) } : this.placeUnder(ray);
   }
 
   placeUnder(ray) {
@@ -404,7 +402,7 @@ export class Drinks {
     });
     const at = onDrink ? { point: drink.drink.position, normal: new THREE.Vector3(0, 1, 0) } : fixed;
     const spot = this.solids.spotNear(at, ray, radius, height, others);
-    if (spot && this.physics.free(this.kindOf(this.hand), spot.clone().setY(spot.y + 0.003), UPRIGHT)) return { distance, act: () => this.setDown(spot, spot.clone().add(new THREE.Vector3(0, 0.07, 0))) };
+    if (spot && this.physics.free(this.kindOf(this.hand), spot.clone().setY(spot.y + 0.003), UPRIGHT)) return { distance, puts: true, act: () => this.setDown(spot, spot.clone().add(new THREE.Vector3(0, 0.07, 0))) };
     const over = point.clone();
     if (Math.abs(fixed?.normal.y ?? 1) < 0.7) over.addScaledVector(fixed.normal, (fixed.normal.dot(ray.direction) > 0 ? -1 : 1) * (radius + 0.012));
     over.y += this.physics.overWater(point) ? ABOVE.water : point.y < FLOOR ? ABOVE.floor : ABOVE.ground;
@@ -427,7 +425,7 @@ export class Drinks {
       return taken === 0 ? [] : [this.slots[front.i + (taken < 0 ? ROWS.count : taken) - 1]];
     });
     const slot = open.sort((a, b) => Math.abs(a.base.x - point.x) - Math.abs(b.base.x - point.x))[0];
-    return slot ? { distance, act: () => this.putBack(slot) } : null;
+    return slot ? { distance, puts: true, act: () => this.putBack(slot) } : null;
   }
 
   carry(dt, time) {

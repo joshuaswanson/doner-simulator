@@ -159,7 +159,7 @@ export class Tongs {
   under(ray) {
     this.caster.ray.copy(ray);
     const rest = this.caster.intersectObject(this.box)[0];
-    if (rest && !this.loose?.lying && rest.distance < REACH && !this.clump.length) return { distance: rest.distance, tongs: true, act: () => this.toggle() };
+    if (rest && !this.loose?.lying && rest.distance < REACH && !this.clump.length) return { distance: rest.distance, tongs: true, puts: this.held, act: () => this.toggle() };
     if (!this.held || this.task || !this.solids.ready) return null;
     return this.clump.length ? this.dropUnder(ray) : this.meatUnder(ray);
   }
@@ -178,7 +178,6 @@ export class Tongs {
     if (this.caster.intersectObject(this.bin.box).length) return null;
     const { scraps } = this;
     const { kitchen } = scraps;
-    if (kitchen.hand && kitchen.under(ray)) return null;
     const loaf = kitchen.onBoard;
     if (loaf && scraps.hasRoom(loaf)) {
       const box = this.caster.intersectObject(kitchen.loafBox(loaf.position.clone().setY(loaf.position.y + 0.03)))[0];
@@ -313,7 +312,7 @@ export class Tongs {
     const ease = 1 - Math.exp(-(this.held ? 15 : 9) * dt);
     body.position.lerp(goal.position, ease);
     body.quaternion.slerp(goal.quaternion, ease);
-    this.loose?.place();
+    this.loose?.place(dt);
     if (task) this.work(dt);
 
     const away = body.position.distanceTo(REST.position);

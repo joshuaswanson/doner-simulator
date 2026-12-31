@@ -100,7 +100,7 @@ export class Slicer {
     this.caster.ray.copy(ray);
     const holder = this.caster.intersectObject(this.target)[0];
     const meat = this.meatOn(ray);
-    if (holder && !this.loose?.lying && holder.distance < REACH && !(meat && meat.distance < holder.distance)) return { holder: true, over: directlyOver(this.held ? this.dock : this.tool, ray), distance: holder.distance, act: () => this.toggle() };
+    if (holder && !this.loose?.lying && holder.distance < REACH && !(meat && meat.distance < holder.distance)) return { holder: true, puts: this.held, over: directlyOver(this.held ? this.dock : this.tool, ray), distance: holder.distance, act: () => this.toggle() };
     return this.held && meat ? { distance: meat.distance, press: (pointer) => this.press(pointer) } : null;
   }
 
@@ -150,7 +150,7 @@ export class Slicer {
     const ease = 1 - Math.exp(-(contact ? 17 : this.held ? 15 : 9) * dt);
     this.tool.position.lerp(this.goal.position, ease);
     this.tool.quaternion.slerp(this.goal.quaternion, ease);
-    this.loose?.place();
+    this.loose?.place(dt);
     if (this.pressing) this.tool.position.addScaledVector(new THREE.Vector3(Math.sin(time * 190), Math.sin(time * 233), Math.sin(time * 271)), laid ? 0.00035 : 0.00015);
     if (laid) {
       const { normal } = this.contactFrame;

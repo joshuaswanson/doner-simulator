@@ -101,7 +101,7 @@ export class Bin {
     const hit = this.caster.intersectObject(this.box)[0];
     if (!hit || hit.distance > REACH) return null;
     const holder = this.hands.find(({ hand }) => hand);
-    return { distance: hit.distance, bin: Boolean(holder), act: () => (holder ? this.swallow(holder.handOver()) : this.nudge()) };
+    return { distance: hit.distance, bin: Boolean(holder), puts: Boolean(holder), act: () => (holder ? this.swallow(holder.handOver()) : this.nudge()) };
   }
 
   /** Takes in what is thrown at the flap. */

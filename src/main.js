@@ -478,7 +478,7 @@ for (const tool of tools) tool.onTake = () => putBack(...tools.filter((other) =>
 const looseTools = [
   { tool: slicer, node: slicer.tool, mass: 0.9, sound: 'clink' },
   { tool: kitchen.knife, node: kitchen.knife.mesh, mass: 0.2, sound: 'clink' },
-  { tool: extinguisher, node: extinguisher.body, mass: 5, sound: 'thud' },
+  { tool: extinguisher, node: extinguisher.body, mass: 5, sound: 'thud', stands: true },
   { tool: tongs, node: tongs.body, mass: 0.2, sound: 'clink' },
 ].map((each) => new LooseTool({ ...each, physics, solids, clear: () => !tongs.clump.length && !(props.hand?.kind.radius > 0.17) }));
 const thrower = new Thrower({ camera, solids, physics, kitchen, drinks, props, tongs, tools, ambience });
@@ -488,6 +488,8 @@ const controls = new Controls({
   places: [washroom, backroom, fridges, sink, drinks, bin, fryer, pastimes, props, thrower, ...looseTools],
   thrower,
   kitchen,
+  drinks,
+  tools,
   extinguisher,
   tongs,
   element: renderer.domElement,
@@ -495,6 +497,8 @@ const controls = new Controls({
   slicer,
   pad: document.querySelector('#pad'),
   reticle: document.querySelector('#reticle'),
+  keys: { act: document.querySelector('#act'), throw: document.querySelector('#fling') },
+  buttons: document.querySelector('#hands'),
 });
 
 function filmShop(eye, target) {

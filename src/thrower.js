@@ -7,11 +7,9 @@ const FULL_SECONDS = 0.75;
 const SPEED = { least: 2.2, most: 11 };
 const LIFT = 0.10;
 const FLOOR = 0.3;
-const TOSS = 0.12;
-const FLICK = { least: 0.45, full: 2.4 };
 const EYE_CLEAR = 0.10;
 
-/** Puts down or throws whatever is in the hands, harder the longer it is held back. */
+/** Puts down or throws whatever is in the hands, harder the longer it is wound up. */
 export class Thrower {
   constructor({ camera, solids, physics, kitchen, drinks, props, tongs, tools, ambience }) {
     Object.assign(this, { camera, solids, physics, kitchen, drinks, props, tongs, tools, ambience });
@@ -95,49 +93,45 @@ export class Thrower {
     return null;
   }
 
+  /** The thing or, with nothing else in the hands, the tool that would be put down. */
+  get laying() {
+    const thing = this.props.hand;
+    if (thing) return { owner: this.props, thing, kind: thing.kind };
+    const { holding } = this;
+    return holding?.tool ? { ...holding, kind: holding.owner.loose.kind } : null;
+  }
+
   /** Where the ray leads, what is in the hand can be put down there. */
   under(ray) {
-    const thing = this.props.hand;
-    if (!thing || !this.physics.ready || !this.solids.ready) return null;
-    const { kind } = thing;
-    const fixed = this.solids.hit(ray, REACH);
-    if (!fixed) return { distance: REACH, drops: true, act: () => this.throw({ owner: this.props, thing }, ray.clone(), SPEED.least * (1 + TOSS)) };
+    if (!this.physics.ready || !this.solids.ready) return null;
+    const { laying } = this;
+    const fixed = laying && this.solids.hit(ray, REACH);
+    if (!fixed) return null;
     const { distance, point, normal } = fixed;
+    return { distance, drops: true, act: () => this.putDown(laying, point, normal, ray.direction) };
+  }
+
+  putDown({ owner, thing, tool, kind }, point, normal, direction) {
+    const turn = tool ? owner.loose.resting() : this.standing(thing);
+    const { min, max } = kind.bounds.clone().applyMatrix4(new THREE.Matrix4().makeRotationFromQuaternion(turn));
     const over = point.clone();
-    const { min, max } = kind.bounds;
     const pool = this.physics.overWater(point);
     if (pool && Math.abs(normal.y) < 0.7) over.set(pool.middle.x, Math.max(point.y, pool.level()), pool.middle.y);
-    else if (Math.abs(normal.y) < 0.7) over.addScaledVector(normal, (normal.dot(ray.direction) > 0 ? -1 : 1) * (kind.across + 0.015));
+    else if (Math.abs(normal.y) < 0.7) over.addScaledVector(normal, (normal.dot(direction) > 0 ? -1 : 1) * (kind.across + 0.015));
+    over.x -= (min.x + max.x) / 2;
+    over.z -= (min.z + max.z) / 2;
     over.y -= min.y;
-    over.y += pool ? 0.06 : point.y < FLOOR ? Math.min(0.10, max.y) : 0.012;
-    return { distance, drops: true, act: () => this.putDown(over) };
+    over.y += pool ? 0.06 : point.y < FLOOR && !tool ? Math.min(0.10, max.y) : 0.012;
+    const laid = tool ? owner.loose.letGo() : owner.letGo();
+    laid.goal.position.copy(over);
+    laid.goal.quaternion.copy(turn);
+    this.physics.receive(laid, kind, { spin: tool ? 0 : 0.05 });
   }
 
-  putDown(point) {
-    const thing = this.props.letGo();
-    thing.goal.position.copy(point);
+  standing(thing) {
     const facing = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), new THREE.Euler().setFromQuaternion(this.camera.quaternion, 'YXZ').y);
-    thing.goal.quaternion.copy(facing).multiply(thing.held);
-    if (upright(thing.goal.quaternion) < 0.8) thing.goal.quaternion.copy(facing);
-    this.physics.receive(thing, thing.kind, { spin: 0.05 });
-  }
-
-  /** Whether a finger is on the thing in the hand. */
-  grips(ray) {
-    const { holding } = this;
-    if (!holding) return false;
-    const node = holding.tool ? holding.owner.loose.node : holding.meat ? holding.owner.body : null;
-    const position = node?.position ?? holding.thing.position;
-    const radius = Math.min(0.13, holding.tool ? holding.owner.loose.kind.radius * 0.7 : holding.meat ? 0.1 : (holding.owner.kindOf?.(holding.thing) ?? holding.thing.kind).radius);
-    return ray.distanceToPoint(position) < radius;
-  }
-
-  /** A quick upward swipe, in screen heights a second, throws straight ahead. */
-  flick(speed) {
-    if (speed < FLICK.least || !this.holding) return false;
-    this.pointer = new THREE.Vector2(0, 0.05);
-    this.release(THREE.MathUtils.clamp((speed - FLICK.least) / (FLICK.full - FLICK.least), 0, 1));
-    return true;
+    const turn = facing.clone().multiply(thing.held);
+    return upright(turn) < 0.8 ? facing : turn;
   }
 
   update(dt) {

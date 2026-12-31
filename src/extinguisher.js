@@ -145,7 +145,7 @@ export class Extinguisher {
   under(ray) {
     this.caster.ray.copy(ray);
     const hook = this.caster.intersectObject(this.box)[0];
-    if (hook && !this.loose?.lying && hook.distance < REACH) return { distance: hook.distance, hook: true, over: !this.held && directlyOver(this.body, ray), act: () => this.toggle() };
+    if (hook && !this.loose?.lying && hook.distance < REACH) return { distance: hook.distance, hook: true, puts: this.held, over: !this.held && directlyOver(this.body, ray), act: () => this.toggle() };
     return this.held ? { distance: Infinity, spray: true, press: (pointer) => this.press(pointer) } : null;
   }
 
@@ -304,7 +304,7 @@ export class Extinguisher {
     const ease = 1 - Math.exp(-(this.held ? 14 : 9) * dt);
     this.body.position.lerp(this.goal.position, ease);
     this.body.quaternion.slerp(this.goal.quaternion, ease);
-    this.loose?.place();
+    this.loose?.place(dt);
     const quick = 1 - Math.exp(-(this.held ? 18 : 10) * dt);
     this.nozzle.position.lerp(this.tip.position, quick);
     this.nozzle.quaternion.slerp(this.tip.quaternion, quick);

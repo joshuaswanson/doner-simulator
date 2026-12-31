@@ -137,7 +137,7 @@ export class BreadKnife {
     const ease = 1 - Math.exp(-(cutting ? 40 : this.held ? 15 : 9) * dt);
     mesh.position.lerp(goal.position, ease);
     mesh.quaternion.slerp(goal.quaternion, ease);
-    this.loose?.place();
+    this.loose?.place(dt);
     this.carried.value = !cutting && !this.loose?.lying && (this.held || mesh.position.distanceTo(REST) > 0.15) ? 1 : 0;
     this.ambience.sawing(mesh.position, this.pace);
     this.shadow.material.uniforms.strength.value = 0.6 * Math.exp(-mesh.position.distanceTo(REST) * 40);

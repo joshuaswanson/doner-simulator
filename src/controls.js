@@ -4,25 +4,32 @@ const TAP_SLOP = 12;
 const TOUCH_LOOK = 2.1;
 const PAD_RADIUS = 46;
 const CENTRE = new THREE.Vector2();
-const SWIPE_MEMORY_MS = 90;
+const THROWS_TO_LEARN = 3;
 
-/** Routes mouse and any number of fingers to looking, walking and whatever is within reach. */
+const nearest = (targets) => [...targets].sort((a, b) => a.distance - b.distance)[0];
+
+/** Routes keys, mouse and any number of fingers to looking, walking and whatever is within reach. */
 export class Controls {
-  constructor({ element, player, slicer, kitchen, extinguisher, tongs, thrower, places, pad, reticle }) {
-    Object.assign(this, { element, player, slicer, kitchen, extinguisher, tongs, thrower, places, pad, reticle });
-    this.pending = null;
+  constructor({ element, player, slicer, kitchen, drinks, extinguisher, tongs, tools, thrower, places, pad, reticle, keys, buttons }) {
+    Object.assign(this, { element, player, slicer, kitchen, drinks, extinguisher, tongs, tools, thrower, places, pad, reticle, keys, buttons });
     this.fingers = new Map();
     this.knob = pad.firstElementChild;
     this.hovered = null;
+    this.usingButton = false;
+    this.thrown = 0;
     this.mouse = new THREE.Vector2(9, 9);
     if (matchMedia('(pointer: coarse)').matches) this.showPad();
 
     element.addEventListener('pointerdown', (event) => (event.pointerType === 'mouse' ? this.mouseDown(event) : this.fingerDown(event)));
     addEventListener('pointermove', (event) => (event.pointerType === 'mouse' ? this.mouseMove(event) : this.fingerMove(event)));
     for (const name of ['pointerup', 'pointercancel']) {
-      addEventListener(name, (event) => (event.pointerType === 'mouse' ? this.mouseUp() : this.fingerUp(event, name === 'pointerup')));
+      addEventListener(name, (event) => (event.pointerType === 'mouse' ? this.mouseUp(event) : this.fingerUp(event, name === 'pointerup')));
     }
+    addEventListener('keydown', (event) => this.keyDown(event));
+    addEventListener('keyup', (event) => event.code === 'KeyG' && this.letFly());
+    addEventListener('blur', () => this.stop());
     pad.addEventListener('pointerdown', (event) => this.padDown(event));
+    for (const button of buttons.children) this.wire(button);
     for (const name of ['contextmenu', 'gesturestart', 'dblclick']) addEventListener(name, (event) => event.preventDefault());
     element.addEventListener('touchstart', (event) => event.preventDefault(), { passive: false });
   }
@@ -31,29 +38,59 @@ export class Controls {
     return document.pointerLockElement === this.element;
   }
 
-  toScreen(event) {
-    return new THREE.Vector2((event.clientX / innerWidth) * 2 - 1, 1 - (event.clientY / innerHeight) * 2);
+  get pointer() {
+    return this.locked ? CENTRE : this.mouse;
   }
 
-  /** The nearest thing at this screen position that can be tapped (act) or held down on (press), or null. */
-  under(pointer) {
-    const ray = this.slicer.castFrom(pointer).clone();
-    const everything = [this.slicer, this.kitchen, this.extinguisher, this.tongs, ...this.places].flatMap((place) => place.under(ray) ?? []);
-    const found = this.extinguisher.held ? everything.filter(({ swings, act, hook, spray }) => spray || hook || (swings && act)) : everything;
-    if (found.some(({ drops }) => drops)) return found.filter(({ vessel, act, press }) => !vessel && (act || press)).sort((a, b) => a.distance - b.distance)[0];
-    found.sort((a, b) => a.distance - b.distance);
-    const nearest = found.some(({ meat }) => meat) ? found.find(({ meat, swings, act }) => meat || (swings && act)) : found[0];
-    return nearest?.act || nearest?.press ? nearest : null;
+  get tool() {
+    return this.tools.find(({ held }) => held);
   }
 
   get working() {
     return this.slicer.pressing || this.kitchen.cutting || this.extinguisher.spraying;
   }
 
-  /** The shaver and the extinguisher do their own work while the button is held. */
-  get atWork() {
+  toScreen(event) {
+    return new THREE.Vector2((event.clientX / innerWidth) * 2 - 1, 1 - (event.clientY / innerHeight) * 2);
+  }
+
+  /** What can be done at this screen position: with the hands (act) and with the tool in them (use). */
+  under(pointer) {
+    const ray = this.slicer.castFrom(pointer).clone();
+    const found = [this.slicer, this.kitchen, this.extinguisher, this.tongs, ...this.places].flatMap((place) => place.under(ray) ?? []);
+    return { act: this.actable(found), use: this.usable(found) };
+  }
+
+  actable(found) {
     const { holding } = this.thrower;
-    return Boolean(holding?.tool) && (holding.owner === this.slicer || holding.owner === this.extinguisher);
+    const near = found.filter(({ spray, meat }) => !spray && (!meat || holding?.meat));
+    if (near.some(({ drops }) => drops)) return nearest(near.filter(({ vessel, act }) => act && !vessel));
+    const first = near.some(({ meat }) => meat) ? nearest(near.filter(({ meat, swings, act }) => meat || (swings && act))) : nearest(near);
+    return first?.act ? first : null;
+  }
+
+  usable(found) {
+    if (!this.tool) return null;
+    const spray = found.find((target) => target.spray);
+    if (spray) return spray;
+    const near = found.filter(({ drops, vessel }) => !drops && !vessel);
+    const first = near.some(({ meat }) => meat) ? nearest(near.filter(({ meat, swings, act }) => meat || (swings && act))) : nearest(near);
+    return first && (first.press || first.meat || (first.bin && this.tongs.clump.length)) ? first : null;
+  }
+
+  /** Works the tool in the hand on whatever is there. */
+  use(pointer) {
+    const { use } = this.under(pointer);
+    if (use?.press) use.press(pointer);
+    else if (use) use.act();
+    else if (this.slicer.held) this.slicer.press(pointer);
+  }
+
+  /** Puts down what is in the hands, or lets it drop where nothing is in reach. */
+  putDown() {
+    const { act } = this.under(CENTRE);
+    if (act?.puts || act?.drops || act?.meat) act.act();
+    else if (this.thrower.begin(CENTRE)) this.thrower.release();
   }
 
   aim(pointer) {
@@ -63,48 +100,58 @@ export class Controls {
   }
 
   release() {
+    this.usingButton = false;
     this.slicer.release();
     this.kitchen.release();
     this.extinguisher.release();
   }
 
-  /** With something in the hands a tap uses or puts it down, while holding on winds up for a throw. */
-  mouseDown(event) {
-    if (event.button !== 0 && event.button !== 2) return;
-    const pointer = this.locked ? CENTRE : this.toScreen(event);
-    if (event.button === 2) {
-      if (this.thrower.begin(pointer)) this.pending = { alwaysThrows: true };
+  letFly() {
+    if (!this.thrower.drawing) return;
+    const { hand } = this.drinks;
+    if (this.byClick && this.thrower.tapped && hand && !hand.opened) {
+      this.thrower.cancel();
+      this.drinks.open(hand);
       return;
     }
-    const target = this.under(pointer);
-    if (!target?.press && !this.atWork && this.thrower.begin(pointer)) this.pending = { target };
-    else {
-      target?.act?.();
-      target?.press?.(pointer);
-      if (this.locked && !target) this.slicer.press(pointer);
-    }
+    if (!this.byClick) this.thrown++;
+    this.thrower.release();
+  }
+
+  windUp(pointer, byClick = false) {
+    if (this.thrower.drawing || !this.thrower.begin(pointer)) return;
+    this.byClick = byClick;
+  }
+
+  stop() {
+    this.release();
+    this.thrower.cancel();
+  }
+
+  keyDown(event) {
+    if (event.repeat || event.metaKey || event.ctrlKey || event.altKey) return;
+    if (event.code === 'KeyE') this.under(this.pointer).act?.act();
+    if (event.code === 'KeyG') this.windUp(this.pointer);
+  }
+
+  mouseDown(event) {
+    if (event.button !== 0) return;
+    const pointer = this.locked ? CENTRE : this.toScreen(event);
+    if (this.tool) this.use(pointer);
+    else if (this.thrower.holding) this.windUp(pointer, true);
+    else this.under(pointer).act?.act();
     if (!this.locked) this.element.requestPointerLock()?.catch?.(() => {});
   }
 
-  mouseUp() {
+  mouseUp(event) {
+    if (event.button !== 0) return;
     this.release();
-    this.letFly();
-  }
-
-  letFly() {
-    const { pending, thrower } = this;
-    this.pending = null;
-    if (!pending) return;
-    if (pending.alwaysThrows || !thrower.tapped) thrower.release();
-    else {
-      thrower.cancel();
-      pending.target?.act?.();
-    }
+    if (this.byClick) this.letFly();
   }
 
   mouseMove(event) {
     this.mouse.copy(this.toScreen(event));
-    if (this.pending && !this.locked) this.thrower.pointer.copy(this.mouse);
+    if (this.thrower.drawing && !this.locked) this.thrower.pointer.copy(this.mouse);
     if (!this.locked) {
       if (this.working) this.aim(this.mouse);
       else if (event.buttons & 1) this.player.look(-event.movementX, -event.movementY);
@@ -118,17 +165,33 @@ export class Controls {
     this.pad.hidden = false;
   }
 
+  /** The round buttons beside the right thumb work towards the middle of the screen. */
+  wire(button) {
+    const [press, lift] = {
+      use: [() => { this.usingButton = true; this.use(CENTRE); }, () => this.release()],
+      throw: [() => this.windUp(CENTRE), () => this.letFly()],
+      put: [() => this.putDown(), () => {}],
+    }[button.name];
+    button.addEventListener('pointerdown', (event) => {
+      event.preventDefault();
+      button.setPointerCapture(event.pointerId);
+      button.classList.add('active');
+      press();
+    });
+    button.addEventListener('lostpointercapture', () => {
+      button.classList.remove('active');
+      lift();
+    });
+  }
+
   fingerDown(event) {
     this.showPad();
     event.preventDefault();
-    const target = this.under(this.toScreen(event));
-    const pressing = target?.press && ![...this.fingers.values()].some(({ role }) => role === 'press');
     const at = this.toScreen(event);
-    const alone = !this.pending;
-    const gripped = !pressing && alone && this.thrower.grips(this.slicer.castFrom(at).clone());
-    this.fingers.set(event.pointerId, { role: pressing ? 'press' : gripped ? 'grip' : 'look', target, x: event.clientX, y: event.clientY, travelled: 0, trail: [] });
-    if (pressing) target.press(at);
-    else if (alone && !this.atWork && this.thrower.begin(at)) this.pending = { target, finger: event.pointerId };
+    const { act, use } = this.under(at);
+    const pressing = use?.press && !use.spray && ![...this.fingers.values()].some(({ role }) => role === 'press');
+    this.fingers.set(event.pointerId, { role: pressing ? 'press' : 'look', target: use?.meat ? use : act, x: event.clientX, y: event.clientY, travelled: 0 });
+    if (pressing) use.press(at);
   }
 
   padDown(event) {
@@ -153,16 +216,11 @@ export class Controls {
       this.player.stick.set((dx / (length || 1)) * strength, (-dy / (length || 1)) * strength);
       return;
     }
-    finger.trail = [...finger.trail, { y: event.clientY, at: event.timeStamp }].filter(({ at }) => event.timeStamp - at < SWIPE_MEMORY_MS);
     if (finger.role === 'press') this.aim(this.toScreen(event));
-    else if (finger.role === 'look') this.player.look(-dx * TOUCH_LOOK, -dy * TOUCH_LOOK);
+    else this.player.look(-dx * TOUCH_LOOK, -dy * TOUCH_LOOK);
     finger.travelled += Math.hypot(dx, dy);
     finger.x = event.clientX;
     finger.y = event.clientY;
-    if (this.pending?.finger === event.pointerId && finger.travelled > TAP_SLOP) {
-      this.pending = null;
-      this.thrower.cancel();
-    }
   }
 
   fingerUp(event, completed) {
@@ -174,27 +232,26 @@ export class Controls {
       this.knob.style.transform = '';
       this.pad.classList.remove('active');
     } else if (finger.role === 'press') this.release();
-    else if (this.pending?.finger === event.pointerId) {
-      if (completed) this.letFly();
-      this.pending = null;
-      this.thrower.cancel();
-    } else if (completed && finger.role === 'grip') this.thrower.flick(this.swipe(finger, event));
     else if (completed && finger.travelled < TAP_SLOP) finger.target?.act?.();
   }
 
-  /** How fast a finger was going upwards when it left the screen, in screen heights a second. */
-  swipe({ trail }, { clientY, timeStamp }) {
-    const [first] = trail;
-    return first && timeStamp > first.at ? ((first.y - clientY) / innerHeight / (timeStamp - first.at)) * 1000 : 0;
-  }
-
   update() {
-    const { reticle, element } = this;
-    if (this.locked) this.aim(CENTRE);
-    this.hovered = this.locked ? this.under(CENTRE) : this.fingers.size ? null : this.under(this.mouse);
-    reticle.classList.toggle('shown', this.locked);
-    reticle.classList.toggle('inviting', this.hovered !== null && !this.hovered.spray && !this.working);
-    element.classList.toggle('inviting', this.hovered !== null && !this.hovered.spray);
+    const { reticle, element, keys, buttons, pad, tool, locked } = this;
+    const touching = !pad.hidden && !locked;
+    if (locked || this.usingButton) this.aim(CENTRE);
+    const holding = Boolean(this.thrower.holding);
+    const idle = !locked && this.fingers.size;
+    const { act, use } = idle ? {} : this.under(locked || touching ? CENTRE : this.mouse);
+    const working = use && !use.spray;
+    this.hovered = touching ? null : (working ? use : act) ?? null;
+    const inviting = Boolean(this.hovered) && !this.working;
+    reticle.classList.toggle('shown', locked || (touching && holding));
+    reticle.classList.toggle('inviting', inviting);
+    element.classList.toggle('inviting', inviting);
+    keys.act.classList.toggle('shown', locked && Boolean(act) && !this.working);
+    keys.throw.classList.toggle('shown', locked && holding && this.thrown < THROWS_TO_LEARN);
+    buttons.hidden = !touching || !holding;
+    buttons.dataset.tool = tool ? ['shaver', 'knife', 'extinguisher', 'tongs'][this.tools.indexOf(tool)] : '';
     return this.hovered;
   }
 }
