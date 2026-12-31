@@ -1,24 +1,20 @@
 const DOWNLOADED = 0.92;
-const SPIT_HEIGHT = 260;
-const OUTLINE = [[0, 194], [34, 194], [150, 168], [SPIT_HEIGHT, 160]];
-const GAP = 14;
-const HALF_A_DIGIT = 12;
-const SPACING = 2;
+const CATCH_UP = 4;
+const LONGEST_STEP = 1 / 30;
+const ARRIVED = 0.0005;
 
-function besideMeat(y) {
-  const next = Math.max(1, OUTLINE.findIndex(([below]) => below >= y));
-  const [[y0, x0], [y1, x1]] = [OUTLINE[next - 1], OUTLINE[next]];
-  return x0 + ((x1 - x0) * (y - y0)) / (y1 - y0) + GAP;
-}
-
-/** The logo shown while loading: meat stacks up on the spit and a percentage counts along with it. */
+/** The logo shown while loading: meat stacks up on the spit while a percentage counts beside it. */
 export class Splash {
   constructor(element) {
     this.element = element;
     this.unstacked = element.querySelector('.bare');
-    this.count = element.querySelector('#count');
+    this.slots = [...element.querySelectorAll('#count > path')];
     this.parts = [];
-    this.show(0);
+    this.loaded = 0;
+    this.shown = 0;
+    this.show();
+    this.then = performance.now();
+    requestAnimationFrame(this.tick);
   }
 
   /** Loads a file, counting its share by size. */
@@ -33,29 +29,33 @@ export class Splash {
   advance(part, done) {
     part.done = Math.max(part.done, done);
     const total = this.parts.reduce((sum, { size }) => sum + size, 0);
-    this.show(this.parts.reduce((sum, { size, done }) => sum + size * done, 0) / total);
+    this.loaded = Math.max(this.loaded, this.parts.reduce((sum, { size, done }) => sum + size * done, 0) / total);
   }
 
-  show(share) {
-    this.unstacked.style.transform = `scaleY(${1 - share})`;
-    const top = SPIT_HEIGHT * (1 - share);
-    this.count.style.transform = `translate(${besideMeat(top)}px, ${top}px)`;
-    const percent = Math.floor(share * 100 + 1e-6);
+  tick = (now) => {
+    const step = Math.min((now - this.then) / 1000, LONGEST_STEP);
+    this.then = now;
+    this.shown += (this.loaded - this.shown) * (1 - Math.exp(-CATCH_UP * step));
+    if (this.loaded - this.shown < ARRIVED) this.shown = this.loaded;
+    this.show();
+    if (this.element.isConnected) requestAnimationFrame(this.tick);
+  };
+
+  show() {
+    this.unstacked.style.transform = `scaleY(${1 - this.shown})`;
+    const percent = Math.floor(this.shown * 100 + 1e-6);
     if (percent === this.percent) return;
     this.percent = percent;
     this.element.setAttribute('aria-valuenow', percent);
-    const glyphs = [...`${percent}%`].map((character) => this.element.querySelector(`#count${character.charCodeAt(0)}`));
-    let x = 0;
-    this.count.lastElementChild.replaceChildren(...glyphs.map((glyph) => {
-      const drawn = glyph.cloneNode();
-      drawn.removeAttribute('id');
-      drawn.setAttribute('transform', `translate(${x} ${HALF_A_DIGIT})`);
-      x += Number(glyph.dataset.advance) + SPACING;
-      return drawn;
-    }));
+    [...`${percent}%`.padStart(this.slots.length)].forEach((character, i) => {
+      const glyph = this.element.querySelector(`#count${character.charCodeAt(0)}`);
+      this.slots[i].setAttribute('d', glyph?.getAttribute('d') ?? '');
+    });
   }
 
   leave() {
+    this.loaded = this.shown = 1;
+    this.show();
     this.element.addEventListener('transitionend', ({ target }) => target === this.element && this.element.remove());
     this.element.classList.add('done');
   }
