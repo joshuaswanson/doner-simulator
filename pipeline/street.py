@@ -12,6 +12,7 @@ G, T = GENERATED, SOURCE / "textures"
 SOLID, SMALL, GLOW = "street", "streetvtx", "streetemit"
 FACADE_Y = -12.4
 ROAD_Z = -0.12
+ASPECT = {**dict.fromkeys(("kres", "volt", "mera", "ork"), 900 / 2048), **dict.fromkeys(("zoko", "tilt", "vibe", "dose", "bomb"), 0.5), "miete": 0.25}
 WEST, EAST = -25.0, 29.0
 
 
@@ -51,8 +52,15 @@ def define_materials():
     mat("posters", diff=G / "posters.png", rough=0.75)
     for name in ("sign_halt", "sign_street", "plate"):
         mat(name, diff=G / f"{name}.png", rough=0.4)
-    for name in ("mera", "ork", "tag", "miete"):
+    for name in ASPECT:
         mat(f"graffiti_{name}", diff=G / f"graffiti_{name}.png", rough=0.6, alpha=True)
+    mat("pavement_stain", diff=G / "pavement_stain.png", rough=0.45, alpha=True)
+    mat("pizza_box", diff=G / "pizza_box.png", rough=0.85)
+    mat("stickers", diff=G / "stickers.png", rough=0.55)
+    mat("shutter", "#7d8285", 0.55, 0.0)
+    mat("bottle_brown", "#3a1c08", 0.10)
+    mat("bottle_green", "#12351c", 0.10)
+    mat("filter", "#c98a4a", 0.9)
     mat("sign_free", diff=G / "sign_free.png", rough=0.9)
     mat("mattress", "#a39a86", 0.95, nor=G / "plastic_nor.jpg", size=0.6)
     for i in range(4):
@@ -115,7 +123,18 @@ def window(u, z, w, h, local, balcony=False):
             tube(SMALL, "iron", [(x, 0.92, z - 0.09), (x, 0.92, z + 0.85)], 0.009, 4)
 
 
-def shopfront(x0, x1, name, door_side):
+def shutter(x0, x1, z0, z1):
+    """A roller shutter let down in front of a shop window."""
+    slats = np.arange(z0, z1, 0.0125)
+    vertices = [(x, -0.012 + 0.009 * math.sin(z / 0.075 * TAU), z) for z in slats for x in (x0, x1)]
+    faces = [(k + 1, k, k + 2, k + 3) for k in range(0, len(vertices) - 2, 2)]
+    add(SOLID, make_mesh(vertices, faces, [(0, 0)] * (4 * len(faces)), True), "shutter")
+    box(SOLID, "frame_dark", x0, -0.03, z0 - 0.05, x1, 0.012, z0, 0.004)
+    for x in (x0, x1):
+        box(SOLID, "frame_dark", x - 0.04, -0.03, z0 - 0.05, x + 0.04, 0.02, z1, 0.004)
+
+
+def shopfront(x0, x1, name, door_side, shut=()):
     base, top = 0.45, 2.95
     door = (x1 - 1.15, x1 - 0.15) if door_side > 0 else (x0 + 0.15, x0 + 1.15)
     depth = 2.4
@@ -138,7 +157,10 @@ def shopfront(x0, x1, name, door_side):
     panes = np.linspace(x0, x1, 4)
     for x in (*panes, *door):
         box(SOLID, "frame_dark", x - 0.03, -0.14, base if x in panes else 0.02, x + 0.03, -0.035, top, 0.006)
-    tube(SMALL, "chrome", [((door[0] + 0.12), 0.02, 0.95), ((door[0] + 0.12), 0.02, 1.45)], 0.014, 8)
+    for first, last in shut:
+        shutter(panes[first], panes[last], 0.42, 3.08)
+    if not any(panes[first] < door[0] < panes[last] for first, last in shut):
+        tube(SMALL, "chrome", [((door[0] + 0.12), 0.02, 0.95), ((door[0] + 0.12), 0.02, 1.45)], 0.014, 8)
     box(SOLID, "frame_dark", x0, 0.0, 3.08, x1, 0.16, 3.62, 0.01)
     sign(GLOW, f"shop_{name}", ((x0 + x1) / 2, 0.165, 3.35), (0, 1, 0), min(x1 - x0 - 0.2, 4.0), 0.48)
 
@@ -160,7 +182,7 @@ def house_door(u):
     tube(SMALL, "chrome", [(u + 0.1, -0.09, 1.0), (u + 0.1, -0.09, 1.25)], 0.014, 8)
 
 
-def building(matrix, width, plaster, shop, seed, floors=4, balconies=(), door_side=1):
+def building(matrix, width, plaster, shop, seed, floors=4, balconies=(), door_side=1, shut=()):
     before = counts()
     local = np.random.default_rng(seed)
     ground_height, storey = 3.95, 3.35
@@ -179,7 +201,7 @@ def building(matrix, width, plaster, shop, seed, floors=4, balconies=(), door_si
     if shop and shop != "closed":
         x0, x1 = (0.5, width - 2.5) if door_side > 0 else (2.5, width - 0.5)
         openings.append((width - x1, width - x0, 0, 3.05))
-        shopfront(x0, x1, shop, door_side)
+        shopfront(x0, x1, shop, door_side, shut)
     elif not shop:
         for bay in range(bays):
             u = (bay + 0.5) * pitch
@@ -357,12 +379,103 @@ def furniture():
         lathe(SMALL, "iron", [(0, 0), (0.055, 0), (0.055, 0.78), (0.075, 0.80), (0.075, 0.84), (0.05, 0.90), (0, 0.92)], (x, -3.02, 0), 16)
 
 
+def spray(name, x, y, z, width, group=SOLID, turn=0, normal=(0, 1, 0)):
+    sign(group, f"graffiti_{name}", (x, y, z), normal, width, width * ASPECT[name], turn=turn)
+
+
+def wrapped(material, x, y, z, radius, width, height, facing, window=(0, 0, 1, 1), tilt=0.0):
+    """A flat print bent round an upright post, its middle towards `facing` degrees."""
+    steps = 10
+    half = width / radius / 2
+    u0, v0, u1, v1 = window
+    vertices, uvs, faces = [], [], []
+    for k, share in enumerate(np.linspace(0, 1, steps + 1)):
+        angle = math.radians(facing) + half - share * 2 * half
+        for level in (0, 1):
+            lift = (level - 0.5) * height + (share - 0.5) * width * math.tan(math.radians(tilt))
+            vertices.append((x + radius * math.cos(angle), y + radius * math.sin(angle), z + lift))
+            uvs.append((u0 + (u1 - u0) * share, v0 + (v1 - v0) * level))
+        if k < steps:
+            faces.append((2 * k + 2, 2 * k, 2 * k + 1, 2 * k + 3))
+    return add(SMALL, make_mesh(vertices, faces, [uvs[i] for face in faces for i in face], True), material)
+
+
+def sticker(number, x, y, z, size, radius, facing=90, tilt=0.0):
+    column, row = number % 4, number // 4
+    wrapped("stickers", x, y, z, radius, size, size, facing, (column / 4, 0.5 - row / 2, column / 4 + 0.25, 1 - row / 2), tilt)
+
+
+def graffiti():
+    even, odd = FACADE_Y + 0.014, FACADE_Y + 0.064
+    spray("mera", -11.9, odd + 0.012, 1.72, 4.6)
+    spray("zoko", -8.35, odd + 0.012, 1.55, 1.1)
+    spray("tilt", -14.9, odd + 0.012, 1.45, 1.3)
+    spray("volt", 8.55, odd + 0.012, 1.95, 3.5)
+    spray("bomb", 9.9, odd + 0.012, 0.95, 0.9)
+    spray("dose", 7.1, odd + 0.012, 0.98, 1.0)
+    spray("mera", 24.0, odd + 0.012, 1.7, 4.4)
+    spray("ork", -4.75, even, 4.27, 1.45)
+    spray("zoko", -1.1, even, 4.27, 1.15)
+    spray("kres", -13.2, odd, 4.27, 1.45)
+    spray("vibe", 5.4, odd, 4.27, 1.2)
+    spray("kres", 13.6, even, 2.98, 3.0)
+    spray("miete", 16.9, even, 3.35, 2.9)
+    spray("dose", 17.6, even, 1.5, 1.0)
+    spray("zoko", 11.75, even, 1.4, 1.1)
+    for x, y, name, width in ((0.58, even, "vibe", 0.62), (3.82, odd, "vibe", 0.60), (-8.98, odd, "tilt", 0.60), (18.4, even, "vibe", 0.62)):
+        spray(name, x, y - 0.105, 1.55, width, SMALL)
+    for x, y, name, width, z in ((2.18, even, "tilt", 0.62, 1.55), (-7.1, even, "bomb", 0.55, 1.7), (-0.15, even, "dose", 0.42, 1.35), (2.45, odd, "zoko", 0.42, 2.2)):
+        spray(name, x, y, z, width)
+
+    spray("dose", 7.9, -11.79, 0.62, 0.75, SMALL)
+    spray("bomb", -0.9, -11.762, 0.93, 0.44, SMALL)
+    spray("tilt", 6.4, -11.70, 0.62, 1.0, SMALL, 8)
+    wrapped("graffiti_zoko", 1.0, -10.4, 1.35, 0.656, 1.1, 0.55, 78, tilt=4)
+    wrapped("graffiti_tilt", 1.0, -10.4, 0.85, 0.657, 0.8, 0.4, 118, tilt=-5)
+    for x, y, number in ((6.4, -9.62, 2), (-3.6, -9.62, 7)):
+        sticker(number, x, y, 0.88, 0.11, 0.2015, 80, 6)
+    for x, y, r, prints in ((5.2, -9.75, 0.0315, ((0, 1.62, 80), (5, 1.50, 100), (3, 1.35, 85))), (-4.6, -9.75, 0.0315, ((6, 1.55, 95), (1, 1.42, 80)))):
+        for number, z, facing in prints:
+            sticker(number, x, y, z, 0.085, r, facing, 5)
+    for i, prints in {3: ((1, 0.62, 95), (4, 0.50, 80)), 4: ((2, 0.58, 85),), 5: ((3, 0.60, 75), (0, 0.47, 100)), 6: ((5, 0.55, 100),), 7: ((7, 0.62, 85),)}.items():
+        for number, z, facing in prints:
+            sticker(number, -8.5 + i * 2.1, -3.02, z, 0.095, 0.0565, facing, (number * 7) % 13 - 6)
+    spray("bomb", 3.75, -1.75, 0.006, 0.85, SMALL, -78, (0, 0, 1))
+
+
+def bottle(x, y, material, lying=None):
+    profile = [(0, 0), (0.030, 0), (0.032, 0.006), (0.032, 0.135), (0.027, 0.165), (0.0145, 0.200), (0.0130, 0.245), (0.0145, 0.247), (0.0145, 0.256), (0.0100, 0.256), (0, 0.235)]
+    glass = lathe(SMALL, material, profile, (0, 0, 0), 18)
+    label = lathe(SMALL, "paper_litter", [(0.0324, 0.050), (0.0324, 0.110)], (0, 0, 0), 18)
+    for part in (glass, label):
+        if lying is not None:
+            part.data.transform(Matrix.Translation((0, 0, 0.0325)) @ Matrix.Rotation(math.radians(lying), 4, "Z") @ Matrix.Rotation(math.radians(90), 4, "Y"))
+        part.data.transform(Matrix.Translation((x, y, 0.002)))
+
+
+def rubbish():
+    for x, y, material, lying in ((-0.02, -2.86, "bottle_brown", None), (0.07, -2.93, "bottle_green", None), (-0.10, -2.95, "bottle_brown", None), (3.72, -2.62, "bottle_brown", 35),
+                                  (1.55, -3.05, "bottle_brown", None), (6.05, -9.75, "bottle_brown", None), (6.0, -9.9, "bottle_green", 70)):
+        bottle(x, y, material, lying)
+    for x, y, turn in ((4.42, -2.55, 24), (-1.35, -2.45, -15)):
+        parts = [box(SMALL, "bark", -0.16, -0.16, 0, 0.16, 0.16, 0.035, 0.002), sign(SMALL, "pizza_box", (0, 0, 0.0355), (0, 0, 1), 0.316, 0.316, turn=-90)]
+        for part in parts:
+            part.data.transform(Matrix.Translation((x, y, 0.003)) @ Matrix.Rotation(math.radians(turn), 4, "Z"))
+    chance = np.random.default_rng(7)
+    for _ in range(38):
+        x, y = (chance.normal(4.25, 0.35), chance.uniform(-1.6, -0.7)) if chance.random() < 0.6 else (chance.uniform(-1, 5), chance.uniform(-3.0, -0.8))
+        turn = chance.uniform(0, TAU)
+        along = Vector((math.cos(turn), math.sin(turn), 0))
+        middle = Vector((x, y, 0.0065))
+        tube(SMALL, "filter", [middle, middle + along * 0.018], 0.0040, 6)
+        tube(SMALL, "paper_litter", [middle - along * chance.uniform(0.004, 0.016), middle], 0.0039, 6)
+    for x, y, size, turn in ((2.95, -1.55, 0.75, 20), (0.7, -1.45, 0.55, 130), (-0.75, -2.15, 1.3, 75), (-2.6, -1.8, 1.0, 10)):
+        sign(SMALL, "pavement_stain", (x, y, 0.004), (0, 0, 1), size, size, turn=turn)
+
+
 def neglect():
-    wall = FACADE_Y + 0.012
-    for name, x, z, w in (("mera", 2.17, 1.35, 1.1), ("miete", 15.6, 3.25, 3.6), ("tag", 2.2, 2.3, 0.8), ("ork", 13.4, 2.65, 2.0), ("tag", 17.2, 1.7, 0.9), ("mera", -20.4, 1.2, 1.1),
-                          ("tag", -7.55, 2.0, 0.8)):
-        sign(SOLID, f"graffiti_{name}", (x, wall + 0.06, z), (0, 1, 0), w, w * 640 / 1400)
-    sign(SMALL, "graffiti_tag", (7.9, -11.79, 0.62), (0, 1, 0), 0.75, 0.34)
+    graffiti()
+    rubbish()
     place("rollershutter_window_01", (16.0, FACADE_Y + 0.02, 0.1), 180, 1.0, SMALL)
     for x, y, turn, scale in ((-0.55, -2.92, 20, 1.0), (-0.95, -2.72, 140, 1.15), (-0.72, -2.38, 250, 0.9), (4.9, -11.8, 30, 1.2), (5.5, -11.9, 200, 1.0), (5.2, -11.45, 90, 0.95)):
         place("trashbag", (x, y, 0), turn, scale, SMALL)
@@ -383,7 +496,7 @@ def houses():
            (8.8, "stucco_grey", "pharmacy", 8, ()), (9.0, "stucco_sage", "closed", 13, ((0, 2), (1, 2))), (9.0, "stucco_cream", "bakery", 21, ())]
     x = WEST
     for i, (width, plaster, shop, seed, balconies) in enumerate(row):
-        building(Matrix.Translation((x, FACADE_Y + 0.05 * (i % 2), 0)), width, plaster, shop, seed, 4 if i % 3 else 3, balconies, -1 if i == 3 else 1)
+        building(Matrix.Translation((x, FACADE_Y + 0.05 * (i % 2), 0)), width, plaster, shop, seed, 4 if i % 3 else 3, balconies, -1 if i == 3 else 1, {1: [(0, 3)], 3: [(1, 3)], 5: [(0, 3)]}.get(i, ()))
         x += width
     building(Matrix.Translation((WEST + 0.3, -0.6, 0)) @ Matrix.Rotation(math.radians(-90), 4, "Z"), 11.8, "stucco_grey", None, 31)
     building(Matrix.Translation((EAST - 0.3, -12.4, 0)) @ Matrix.Rotation(math.radians(90), 4, "Z"), 11.8, "stucco_ochre", None, 37)

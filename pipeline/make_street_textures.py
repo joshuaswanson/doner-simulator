@@ -114,33 +114,6 @@ def poster_column():
     save(image, "posters")
 
 
-def graffiti(name, text, face, fill, outline, slant, w=1400, h=640):
-    image = Image.new("RGBA", (w, h), (0, 0, 0, 0))
-    size = 420
-    probe = ImageDraw.Draw(image)
-    while probe.textlength(text, font=font(face, size)) > w * 0.78:
-        size -= 10
-    x = w / 2 - probe.textlength(text, font=font(face, size)) / 2
-    for i, letter in enumerate(text):
-        glyph = Image.new("RGBA", (w, h), (0, 0, 0, 0))
-        ImageDraw.Draw(glyph).text((x, h / 2 + random.randint(-26, 26)), letter, font=font(face, size), fill=fill, anchor="lm",
-                                   stroke_width=16 if outline else 0, stroke_fill=outline)
-        glyph = glyph.rotate(random.uniform(-9, 9), center=(x + size / 4, h / 2), resample=Image.BICUBIC)
-        image.alpha_composite(glyph)
-        x += probe.textlength(letter, font=font(face, size)) * 0.94
-    draw = ImageDraw.Draw(image)
-    alpha = image.getchannel("A").load()
-    for _ in range(26):
-        dx = random.randint(60, w - 60)
-        column = [y for y in range(h) if alpha[dx, y] > 200]
-        if column:
-            draw.line([(dx, column[-1] - 5), (dx, min(h - 4, column[-1] + random.randint(15, 110)))], fill=outline or fill, width=random.choice([4, 6, 8]))
-    image = image.transform((w, h), Image.AFFINE, (1, slant, -slant * h / 2, 0, 1, 0), Image.BICUBIC)
-    speckle = np.asarray(image).copy()
-    speckle[..., 3] = (speckle[..., 3] * np.clip(np.random.default_rng(4).normal(0.92, 0.12, (h, w)), 0, 1)).astype(np.uint8)
-    save(Image.fromarray(speckle), f"graffiti_{name}")
-
-
 def street_signs():
     image, draw = canvas(512, 512, "#1f7a3a")
     draw.ellipse([20, 20, 492, 492], fill="#f2c512", outline="#1f7a3a", width=30)
@@ -174,10 +147,6 @@ shop_sign("pharmacy", "Linden-Apotheke", "din", "#f3f3ee", "#c4161c")
 shop_sign("friseur", "FRISEUR  SALON  MIRA", "cond", "#1b1b1d", "#ffffff")
 poster_column()
 street_signs()
-graffiti("mera", "MERA", "impact", "#b8c4cc", "#101012", 0.25)
-graffiti("ork", "ORK 36", "impact", "#d23a8c", "#f4f0e6", -0.2)
-graffiti("tag", "Zoko", "script", "#16161a", None, 0.3)
-graffiti("miete", "MIETE IST DIEBSTAHL", "cond", "#a5151a", None, 0.05)
 image, draw = canvas(700, 420, "#b08a5c")
 draw.text((350, 150), "ZU", font=font("script", 170), fill="#141210", anchor="mm")
 draw.text((350, 290), "VERSCHENKEN", font=font("script", 125), fill="#141210", anchor="mm")
