@@ -1,4 +1,5 @@
 from kit import *
+from wc_tags import TILE_SIZE, WC_TAGS
 
 T, G = SOURCE / "textures", GENERATED
 X0, X1, Y0, Y1, TOP = 1.20, 3.00, 7.50, 9.60, 2.50
@@ -19,7 +20,7 @@ BOWL_INSIDE = [(0.398, 0.30, 0.140, 0.205), (0.385, 0.30, 0.134, 0.197), (0.370,
 
 
 def define_materials():
-    mat("wc_tile", diff=G / "walltile_diff.jpg", nor=G / "walltile_nor.jpg", rmap=G / "walltile_rough.jpg", size=1.2)
+    mat("wc_tile", diff=G / "walltile_diff.jpg", nor=G / "walltile_nor.jpg", rmap=G / "walltile_rough.jpg", size=TILE_SIZE)
     mat("wc_floor", diff=G / "floor_diff.jpg", nor=G / "floor_nor.jpg", rmap=G / "floor_rough.jpg", size=1.5)
     mat("wc_plaster", diff=T / "beige_wall_001_diff.jpg", nor=T / "beige_wall_001_nor.jpg", rmap=T / "beige_wall_001_rough.jpg", size=1.6)
     mat("wc_ceramic", "#efece4", 0.10)
@@ -28,8 +29,10 @@ def define_materials():
     mat("satin", "#c4c6c6", 0.34, 1.0)
     mat("bristle", "#dfe3e2", 0.9)
     mat("soap", "#d98fa0", 0.15)
-    for name in ("sign_hands", "sign_sit", "graffiti_tag", "graffiti_mera"):
-        mat(name, diff=G / f"{name}.{'png' if (G / f'{name}.png').exists() else 'jpg'}", rough=0.6, alpha=name.startswith("graffiti"))
+    for name in ("sign_hands", "sign_sit"):
+        mat(name, diff=G / f"{name}.{'png' if (G / f'{name}.png').exists() else 'jpg'}", rough=0.6)
+    for name in WC_TAGS:
+        mat(f"graffiti_wc_{name}", diff=G / f"graffiti_wc_{name}.png", nor=G / f"graffiti_wc_{name}_nor.png", rough=0.45, alpha=True)
 
 
 def smooth_rows(rows, steps=4):
@@ -220,8 +223,9 @@ def walls():
 
     sign(SOLID, "sign_sit", (1.80, LEDGE + 0.178, 1.50), (0, -1, 0), 0.26, 0.17, 0.003, "white_paint")
     sign(SOLID, "sign_hands", (X1 - 0.004, SINK_Y - 0.48, 1.70), (-1, 0, 0), 0.24, 0.14, 0.003, "white_paint")
-    sign(SOLID, "graffiti_tag", (X0 + 0.003, 8.20, 1.45), (1, 0, 0), 0.42, 0.19, turn=6)
-    sign(SOLID, "graffiti_mera", (2.72, Y1 - 0.003, 1.55), (0, -1, 0), 0.34, 0.155, turn=-7)
+    for (name, tag), normal in zip(WC_TAGS.items(), ((1, 0, 0), (0, -1, 0))):
+        middle = (X0 + 0.0015, tag["along"], tag["height"]) if normal[0] else (tag["along"], Y1 - 0.0015, tag["height"])
+        sign(SOLID, f"graffiti_wc_{name}", middle, normal, tag["width"], tag["tall"], turn=tag["turn"])
 
 
 def leaf():

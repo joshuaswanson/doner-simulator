@@ -1,8 +1,9 @@
 import numpy as np
-from PIL import Image, ImageDraw, ImageFilter, ImageFont
+from PIL import Image, ImageDraw, ImageFilter
 from scipy import ndimage
 
-from make_signs import FONTS, font, save
+from make_signs import OUT, font, save
+from wc_tags import TILE_SIZE, WC_TAGS
 
 local = np.random.default_rng(36)
 STROKES = {
@@ -236,6 +237,33 @@ def mess(name, count, w=2048, h=1024, buffs=(), faces=2):
     wall.save(name)
 
 
+def on_tiles(name, along, height, width, tall, turn):
+    """Fits a tag to the tiles it is sprayed on: thin and broken in the grout, with the relief of the wall."""
+    art = Image.open(OUT / f"graffiti_{name}.png")
+    w = 1400
+    h = round(w * tall / width)
+    art = np.asarray(art.resize((w, h), Image.LANCZOS), dtype=float)
+    right, down = np.meshgrid(((np.arange(w) + 0.5) / w - 0.5) * width, ((np.arange(h) + 0.5) / h - 0.5) * tall)
+    cos, sin = np.cos(np.radians(turn)), np.sin(np.radians(turn))
+    u = (along + right * cos + down * sin) / TILE_SIZE
+    v = (height + right * sin - down * cos) / TILE_SIZE
+
+    def wall(texture):
+        sheet = np.asarray(Image.open(OUT / f"walltile_{texture}.jpg"), dtype=float)
+        n = len(sheet)
+        spot = [(1 - v % 1) * n - 0.5, u % 1 * n - 0.5]
+        return np.stack([ndimage.map_coordinates(sheet[..., c], spot, order=1, mode="grid-wrap") for c in range(3)], -1)
+
+    grout = np.clip((wall("rough")[..., 1] / 255 - 0.45) / 0.3, 0, 1)
+    patches = ndimage.gaussian_filter(local.normal(size=(h, w)), 3.5)
+    reached = np.clip(0.30 + patches / patches.std() * 0.30, 0.05, 0.85)
+    art[..., 3] *= 1 - grout * (1 - reached)
+    save(Image.fromarray(art.astype(np.uint8)), f"graffiti_wc_{name}")
+    slope = wall("nor") / 127.5 - 1
+    turned = np.stack([slope[..., 0] * cos + slope[..., 1] * sin, slope[..., 1] * cos - slope[..., 0] * sin, slope[..., 2]], -1)
+    save(Image.fromarray(np.clip(turned * 127.5 + 127.5, 0, 255).astype(np.uint8)), f"graffiti_wc_{name}_nor")
+
+
 def stickers():
     """Four by two stickers: a sheet to cut single ones from."""
     image = Image.new("RGB", (1024, 512), "#d9d5c8")
@@ -295,6 +323,8 @@ if __name__ == "__main__":
     mess("mess_a", 34, buffs=((0.08, 0.30, 0.42, 0.68, "#8d8272"),))
     mess("mess_b", 26, buffs=((0.55, 0.22, 0.90, 0.62, "#a79f92"),), faces=4)
     mess("mess_c", 34, w=1024, h=2048, faces=3)
+    for name, place in WC_TAGS.items():
+        on_tiles(name, **place)
     stickers()
     stain()
     pizza_box()
