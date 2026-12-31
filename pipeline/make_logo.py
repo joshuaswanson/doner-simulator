@@ -58,4 +58,9 @@ byline = lettering("by Joshua Swanson", 196, 284, 0.07, 102)
 outlines = {"name": lettering("DÖNER", 400, 172, 0.02), "kind": lettering("SIMULATOR", 400, 232, 0.36), "by": byline[:3], "maker": byline[3:]}
 for name, paths in outlines.items():
     html = re.sub(rf'(<path class="{name}" d=")[^"]*', lambda m: m[1] + "".join(paths), html)
+size = 34
+for c in "0123456789%":
+    advance = FONT.getGlyphSet()[FONT.getBestCmap()[ord(c)]].width / FONT["head"].unitsPerEm
+    outline = lettering(c, advance * size, 0, 0)[0]
+    html = re.sub(rf'(<path id="count{ord(c)}")[^/]*/>', lambda m: f'{m[1]} data-advance="{advance * size:.1f}" d="{outline}" />', html)
 page.write_text(html)

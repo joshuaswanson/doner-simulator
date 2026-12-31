@@ -8,8 +8,8 @@ const COUNT = new THREE.Vector3(31, 49, 19);
 export const volume = { lightVolume: { value: null }, washroomLight: { value: new THREE.Color(0.8, 0.78, 0.72) }, backroomLight: { value: new THREE.Color(0.5, 0.5, 0.42) } };
 let samples = null;
 
-export async function loadLightVolume(url) {
-  const data = new Uint16Array(await (await fetch(url)).arrayBuffer());
+export function useLightVolume(buffer) {
+  const data = new Uint16Array(buffer);
   samples = data;
   const texture = new THREE.Data3DTexture(data, COUNT.x, COUNT.y, COUNT.z * 6);
   texture.format = THREE.RGBAFormat;

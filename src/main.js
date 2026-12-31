@@ -20,7 +20,7 @@ import { addGrime } from './grime.js';
 import { Fryer } from './fryer.js';
 import { MeatSurface } from './meat.js';
 import { Kitchen } from './kitchen.js';
-import { loadLightVolume, volume } from './lightvolume.js';
+import { useLightVolume, volume } from './lightvolume.js';
 import { lightNear } from './liquid.js';
 import { seeThrough } from './inhand.js';
 import { FloorMirror } from './mirror.js';
@@ -29,6 +29,7 @@ import { dustable } from './powder.js';
 import { PROBE_BACKROOM, PROBE_CUSTOMER, PROBE_STAFF, PROBE_STREET, PROBE_WASHROOM, SPITS } from './room.js';
 import { Slicer } from './slicer.js';
 import { Ambience } from './sound.js';
+import { Splash } from './splash.js';
 import { Washroom } from './washroom.js';
 
 const LETTERING_BRIGHTNESS = 0.32;
@@ -49,20 +50,15 @@ const scene = new THREE.Scene();
 scene.background = NIGHT_SKY;
 const camera = new THREE.PerspectiveCamera(64, 1, 0.04, 120);
 
-const splash = document.querySelector('#splash');
-const unstacked = splash.querySelector('.bare');
-let stacked = 0;
-const manager = new THREE.LoadingManager();
-manager.onProgress = (_, loaded, total) => {
-  stacked = Math.max(stacked, loaded / total);
-  unstacked.style.transform = `scaleY(${1 - stacked})`;
-};
-
-const exr = new EXRLoader(manager);
-const models = new GLTFLoader(manager).setDRACOLoader(new DRACOLoader().setDecoderPath(`${import.meta.env.BASE_URL}draco/`));
+const splash = new Splash(document.querySelector('#splash'));
+const exr = new EXRLoader();
+const models = new GLTFLoader().setDRACOLoader(new DRACOLoader().setDecoderPath(`${import.meta.env.BASE_URL}draco/`));
+const json = new THREE.FileLoader().setResponseType('json');
+const binary = new THREE.FileLoader().setResponseType('arraybuffer');
+const load = (loader, url) => splash.load(loader, url, ASSET_SIZES[url.slice(COMMON.length + 1)]);
 
 async function loadLight(name) {
-  const texture = await exr.loadAsync(`${ASSETS}/light_${name}.exr`);
+  const texture = await load(exr, `${ASSETS}/light_${name}.exr`);
   texture.minFilter = texture.magFilter = THREE.LinearFilter;
   return texture;
 }
@@ -76,23 +72,23 @@ function asGltfLightmap(texture) {
 
 async function loadShop() {
   const [gltf, shellLight, fixtureLight, streetLight, kalbLight, haehnchenLight, street, slicer, colliders, washroomLight, washroom, shapes, bread, backroomLight, backroom, extinguisher] = await Promise.all([
-    models.loadAsync(`${ASSETS}/shop.glb`),
+    load(models, `${ASSETS}/shop.glb`),
     loadLight('shell'),
     loadLight('fix'),
     loadLight('street'),
     loadLight('spit_kalb'),
     loadLight('spit_haehnchen'),
-    models.loadAsync(`${ASSETS}/street.glb`),
-    models.loadAsync(`${COMMON}/slicer.glb`),
-    fetch(`${COMMON}/colliders.json`).then((response) => response.json()),
+    load(models, `${ASSETS}/street.glb`),
+    load(models, `${COMMON}/slicer.glb`),
+    load(json, `${COMMON}/colliders.json`),
     loadLight('wc'),
-    models.loadAsync(`${ASSETS}/wc.glb`),
-    fetch(`${COMMON}/liquids.json`).then((response) => response.json()),
-    models.loadAsync(`${ASSETS}/bread.glb`),
+    load(models, `${ASSETS}/wc.glb`),
+    load(json, `${COMMON}/liquids.json`),
+    load(models, `${ASSETS}/bread.glb`),
     loadLight('backroom'),
-    models.loadAsync(`${ASSETS}/backroom.glb`),
-    models.loadAsync(`${COMMON}/extinguisher.glb`),
-    loadLightVolume(`${COMMON}/light_volume.bin`),
+    load(models, `${ASSETS}/backroom.glb`),
+    load(models, `${COMMON}/extinguisher.glb`),
+    load(binary, `${COMMON}/light_volume.bin`).then(useLightVolume),
   ]);
   const lightmaps = { shell: asGltfLightmap(shellLight), fix: asGltfLightmap(fixtureLight), street: asGltfLightmap(streetLight), wc: asGltfLightmap(washroomLight), back: asGltfLightmap(backroomLight) };
   const spitLights = { spit_kalb: kalbLight, spit_haehnchen: haehnchenLight };
@@ -506,5 +502,4 @@ if (import.meta.env.DEV) window.shop = { renderer, scene, camera, player, bloom,
 
 renderer.setAnimationLoop(frame);
 renderer.domElement.classList.add('ready');
-splash.addEventListener('transitionend', ({ target }) => target === splash && splash.remove());
-splash.classList.add('done');
+splash.leave();
