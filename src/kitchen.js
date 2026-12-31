@@ -100,7 +100,7 @@ export class Kitchen {
 
   hold(loaf) {
     this.hand = loaf;
-    Object.assign(loaf, { support: null, route: null, above: 0, below: 0, gapeGoal: loaf.slit >= 1 ? 0.42 : 0 });
+    Object.assign(loaf, { support: null, route: null, above: 0, below: 0, gapeGoal: loaf.slit >= 1 ? 0.44 : 0 });
     this.ambience.pat(loaf.position, 0.6);
   }
 
@@ -133,7 +133,7 @@ export class Kitchen {
       return this.hand && { act: () => {
         this.onBoard = this.letGo();
         this.onBoard.lay(BOARD.x, BOARD.y, BOARD.z);
-        Object.assign(this.onBoard, { below: 1, gapeGoal: this.onBoard.slit >= 1 ? 0.20 : 0 });
+        Object.assign(this.onBoard, { below: 1, gapeGoal: this.onBoard.slit >= 1 ? 0.34 : 0 });
       } };
     }
     if (this.knife.held && loaf.slit < 1) return { loaf, press: (pointer) => { this.aim.copy(pointer); this.cutting = true; } };
@@ -233,8 +233,8 @@ export class Kitchen {
       loaf.goal.position.z = BOARD.z + (cut ? Math.sin(this.knife.phase) * 0.0022 : 0);
       if (loaf.slit >= 1) {
         this.cutting = false;
-        loaf.gapeGoal = 0.20;
-      } else loaf.gapeGoal = loaf.slit * 0.05;
+        loaf.gapeGoal = 0.34;
+      } else loaf.gapeGoal = loaf.slit * 0.10;
     } else this.knife.update(dt, time, null);
 
     if (this.hand) {

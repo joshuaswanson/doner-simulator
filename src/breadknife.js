@@ -7,7 +7,7 @@ const REST = new THREE.Vector3(0.40, 0.9152, -3.965);
 const CARRIED = new THREE.Vector3(0.19, -0.17, -0.40);
 const EDGE = 0.0165;
 const CUT_DEPTH = LOAF.radius - LOAF.hinge;
-const CUTS_PER_SECOND = 0.40;
+const CUTS_PER_SECOND = 0.55;
 const CRUMBS = 110;
 
 function basis(along, edge) {

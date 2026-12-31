@@ -2,8 +2,17 @@ import * as THREE from 'three';
 import { inHandDepth, inHandHead, inHandUniforms } from './inhand.js';
 import { useBakedLight } from './materials.js';
 
-export const LOAF = { radius: 0.092, height: 0.052, equator: 0.0145, hinge: -0.055, spacing: 0.0480 };
+export const LOAF = { radius: 0.092, height: 0.052, equator: 0.0145, hinge: 0.031, crease: 0.012, spacing: 0.0480 };
 const UP = new THREE.Vector3(0, 1, 0);
+
+/** How far the upper lip of a cut loaf is raised at x, and how steeply it rises there. */
+export function lipAt(x, gape) {
+  const past = x - LOAF.hinge;
+  const { crease } = LOAF;
+  if (past <= -crease) return { lift: 0, slope: 0 };
+  if (past >= crease) return { lift: gape * past, slope: gape };
+  return { lift: (gape * (past + crease) ** 2) / (4 * crease), slope: (gape * (past + crease)) / (2 * crease) };
+}
 
 const vertexHead = /* glsl */ `
   attribute vec4 part;
@@ -17,8 +26,12 @@ const vertexHead = /* glsl */ `
   varying vec4 vPose;
   varying vec2 vCovered;
   varying vec3 vLocal;
-  float bendAt( vec3 p ) { return pose.x * part.r * smoothstep( ${LOAF.hinge} - 0.012, ${LOAF.hinge} + 0.040, p.x ); }
-  vec2 turned( vec2 d, float a ) { return vec2( d.x * cos( a ) - d.y * sin( a ), d.x * sin( a ) + d.y * cos( a ) ); }`;
+  vec2 lipAt( float x ) {
+    float past = x - ${LOAF.hinge};
+    float crease = ${LOAF.crease};
+    float eased = clamp( past + crease, 0.0, 2.0 * crease );
+    return pose.x * part.r * vec2( eased * eased / ( 4.0 * crease ) + max( past - crease, 0.0 ), eased / ( 2.0 * crease ) );
+  }`;
 
 const colour = /* glsl */ `
   float kind = vPart.g;
@@ -44,12 +57,13 @@ const colour = /* glsl */ `
 
 const shade = /* glsl */ `
   float gap = max( vLocal.x - ${LOAF.hinge}, 0.0 ) * vPose.x;
-  float enclosed = vPart.g < 0.15 ? 0.06 + 0.94 * smoothstep( 0.0, 0.048, gap ) : 1.0;
+  float enclosed = vPart.g < 0.15 ? 0.06 + 0.94 * smoothstep( 0.0, 0.026, gap ) : 1.0;
   float under = mix( 1.0, smoothstep( - 0.004, 0.016, vLocal.y ), vCovered.x * 0.88 );
   float over = mix( 1.0, 1.0 - smoothstep( 0.028, 0.051, vLocal.y ), vCovered.y * 0.94 );
   baked *= enclosed * under * over;
   float reach = dot( baked, vec3( 0.3, 0.55, 0.15 ) );
-  baked = mix( baked, vec3( 1.35, 0.92, 0.52 ) * ( 0.05 + reach * 1.25 ), vPose.y * 0.85 );`;
+  float fromAbove = 0.30 + 1.0 * smoothstep( - 0.25, 1.0, facingWorld.y );
+  baked = mix( baked, vec3( 1.35, 0.92, 0.52 ) * ( 0.05 + reach * 1.25 ) * fromAbove, vPose.y * 0.85 );`;
 
 function breadMaterial(source) {
   const material = source.clone();
@@ -66,24 +80,23 @@ function breadMaterial(source) {
       .replace('#include <common>', `#include <common>${vertexHead}`)
       .replace('#include <project_vertex>', `#include <project_vertex>${inHandDepth('carried')}`)
       .replace('#include <beginnormal_vertex>', `#include <beginnormal_vertex>
-        objectNormal.xy = turned( objectNormal.xy, bendAt( position ) );`)
+        objectNormal.x -= lipAt( position.x ).y * objectNormal.y;`)
       .replace('#include <begin_vertex>', `#include <begin_vertex>
         vPart = part; vToasted = toasted; vPose = pose; vCovered = covered; vLocal = position;
-        vec2 hinge = vec2( ${LOAF.hinge}, ${LOAF.equator} );
-        transformed.xy = hinge + turned( transformed.xy - hinge, bendAt( position ) );`);
+        transformed.y += lipAt( position.x ).x;`);
     const head = 'varying vec4 vPart; varying float vToasted; varying vec4 vPose; varying vec2 vCovered; varying vec3 vLocal;';
     shader.fragmentShader = shader.fragmentShader
       .replace('#include <common>', `#include <common>\n${head}`)
       .replace('#include <map_fragment>', `#include <map_fragment>${colour}`)
       .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\nroughnessFactor = mix( crumbSide ? 0.95 : seed ? 0.45 : roughnessFactor, 0.9, charred );')
-      .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\ntotalEmissiveRadiance += vec3( 1.0, 0.50, 0.14 ) * vPose.w * 0.62;');
+      .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\ntotalEmissiveRadiance += diffuseColor.rgb * vec3( 1.0, 0.66, 0.34 ) * vPose.w * 0.16;');
   };
   material.customProgramCacheKey = () => 'bread';
   return material;
 }
 
-const FILLED = 0.125;
-const OFFERED = 0.52;
+const FILLED = 0.24;
+const OFFERED = 0.80;
 
 export class Loaf {
   constructor(index) {

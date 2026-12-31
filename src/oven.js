@@ -54,7 +54,7 @@ export class Oven {
   place(loaf, slot) {
     slot.loaf = loaf;
     loaf.slide(new THREE.Vector3(0.80, STONE + 0.030, slot.z), SLOT_X, STONE, slot.z);
-    loaf.gapeGoal = loaf.slit >= 1 ? 0.10 : 0;
+    loaf.gapeGoal = loaf.slit >= 1 ? 0.16 : 0;
     loaf.below = 1;
     loaf.inOven = true;
     this.fresh = true;
