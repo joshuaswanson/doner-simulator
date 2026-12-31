@@ -34,9 +34,9 @@ export class Scraps {
     this.turn = new THREE.Quaternion();
   }
 
-  /** Picks up a clump round a point. */
-  grab(point) {
-    const taken = this.flakes.gather(point, 0.056, CLUMP);
+  /** Picks up a clump round a point, of those pieces that `within` accepts. */
+  grab(point, within) {
+    const taken = this.flakes.gather(point, 0.056, CLUMP, within);
     for (const piece of taken) {
       if (piece.heap) this.heaps.set(piece.heap, Math.max(0, this.heaps.get(piece.heap) - LAYER));
       piece.heap = null;

@@ -232,8 +232,8 @@ export class Flakes {
   }
 
   /** Takes the uppermost pieces round a point out of wherever they lie. */
-  gather(point, radius, count) {
-    const close = [...this.lying()].filter(({ position }) => Math.hypot(position.x - point.x, position.z - point.z) < radius && Math.abs(position.y - point.y) < 0.05);
+  gather(point, radius, count, within) {
+    const close = [...this.lying()].filter(({ position }) => Math.hypot(position.x - point.x, position.z - point.z) < radius && Math.abs(position.y - point.y) < 0.05).filter(within);
     const taken = close.sort((a, b) => b.position.y - a.position.y).slice(0, count);
     for (const piece of taken) {
       if (piece.landedAt !== undefined) this.pile(piece, -1);
