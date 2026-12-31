@@ -13,6 +13,7 @@ import { Bin } from './bin.js';
 import { Clock } from './clock.js';
 import { Controls } from './controls.js';
 import { Drinks, highlightable } from './drinks.js';
+import { Droplets } from './droplets.js';
 import { Extinguisher } from './extinguisher.js';
 import { Flakes } from './flakes.js';
 import { FootballBroadcast } from './football.js';
@@ -26,6 +27,7 @@ import { useLightVolume, volume } from './lightvolume.js';
 import { lightNear } from './liquid.js';
 import { seeThrough } from './inhand.js';
 import { FloorMirror } from './mirror.js';
+import { Pastimes } from './pastimes.js';
 import { Player } from './player.js';
 import { dustable } from './powder.js';
 import { PROBE_BACKROOM, PROBE_CUSTOMER, PROBE_STAFF, PROBE_STREET, PROBE_WASHROOM, SPITS } from './room.js';
@@ -35,6 +37,7 @@ import { Slicer } from './slicer.js';
 import { Ambience } from './sound.js';
 import { Solids } from './solids.js';
 import { Splash } from './splash.js';
+import { losesDeskLamp, losesNeon } from './switchable.js';
 import { Tongs } from './tongs.js';
 import { Washroom } from './washroom.js';
 
@@ -142,6 +145,7 @@ function dressShop({ shop, lightmaps, spitLights }) {
       useBakedLight(material, 'shell', { mirrored: isFloor });
       addGrime(material);
       dustable(material);
+      if (!isFloor) losesNeon(material);
       if (material.name === 'steel') openWorktop(material);
       if (isFloor) dressed.unmirrored.push(mesh);
     } else if (group === 'vtx' || MOVING.test(group)) {
@@ -241,6 +245,7 @@ function dressSideRoom({ room, lightmap, setting, shop }) {
       useBakedLight(material, 'shell', { setting });
       addGrime(material);
       dustable(material);
+      if (group === 'back') losesDeskLamp(material);
       dressed.surfaces.push(material);
     } else if (!/emit|screen/.test(group)) {
       litByVertices(mesh);
@@ -249,6 +254,7 @@ function dressSideRoom({ room, lightmap, setting, shop }) {
       useBakedLight(material, 'vertex', { setting: facesShop ? 'shop' : setting });
       addGrime(material, { moving });
       dustable(material);
+      if (group === 'backvtx') losesDeskLamp(material);
       if (material.name === 'paper') material.side = THREE.DoubleSide;
       if (!facesShop) dressed.surfaces.push(material);
       if (!moving) dressed.fixtures.push(mesh);
@@ -435,13 +441,15 @@ const clocks = [new Clock(assets.shop, 'clock', ambience), new Clock(assets.back
 const rightHandBusy = () => slicer.held || kitchen.knife.held || extinguisher.held || tongs.held;
 const kitchen = new Kitchen({ scene, camera, model: assets.bread, ovenParts: { door: assets.shop.getObjectByName('ovendoor'), glass: assets.shop.getObjectByName('ovenglass'), elements: dressed.elements }, ambience, rightHandBusy, handTaken: () => drinks.hand });
 const sink = new KitchenSink({ scene, shop: assets.shop, ambience });
-const drinks = new Drinks({ scene, camera, shop: assets.shop, fridges, solids, player, ambience, rightHandBusy, handTaken: () => kitchen.hand });
+const droplets = new Droplets(scene);
+const drinks = new Drinks({ scene, camera, shop: assets.shop, fridges, solids, player, ambience, droplets, steam: kitchen.steam, rightHandBusy, handTaken: () => kitchen.hand });
 
 const swinging = [washroom.door, backroom.door, ...fridges.doors].map(({ leaf }) => ({ node: leaf, bounds: new THREE.Box3().setFromObject(leaf), offset: new THREE.Vector3() }));
 const turning = dressed.spits.map(({ mesh }) => ({ node: mesh, bounds: new THREE.Box3().setFromBufferAttribute(mesh.geometry.getAttribute('position')).expandByScalar(0.01), offset: mesh.position.clone() }));
 const extinguisher = new Extinguisher({ scene, camera, renderer, view, model: assets.extinguisher, ambience, movers: [...swinging, ...turning], kitchen, panes: fridges.panes });
 
-const fryer = new Fryer(assets.shop, dressed.small);
+const fryer = new Fryer({ shop: assets.shop, smallProps: dressed.small, camera, ambience, steam: kitchen.steam, droplets });
+const pastimes = new Pastimes({ scene, shop: assets.shop, backroom: assets.backroom, solids, ambience });
 const scraps = new Scraps({ flakes: slicer.flakes, surfaces, solids, kitchen, sink, ambience, pools: [...washroom.pools, ...fryer.pools] });
 const tongs = new Tongs({ scene, camera, slicer, scraps, solids, ambience });
 const bin = new Bin({ scene, ambience, hands: [tongs, kitchen, drinks] });
@@ -449,9 +457,9 @@ tongs.bin = bin;
 const putBack = (...tools) => tools.forEach((tool) => tool.held && tool.toggle());
 const tools = [slicer, kitchen.knife, extinguisher, tongs];
 for (const tool of tools) tool.onTake = () => putBack(...tools.filter((other) => other !== tool));
-dressed.unmirrored.push(kitchen.batch.mesh, kitchen.batch.shadows, kitchen.steam.mesh, kitchen.knife.crumbs, extinguisher.cloud, sink.basin);
+dressed.unmirrored.push(kitchen.batch.mesh, kitchen.batch.shadows, kitchen.steam.mesh, kitchen.knife.crumbs, extinguisher.cloud, sink.basin, droplets.mesh);
 const controls = new Controls({
-  places: [washroom, backroom, fridges, sink, drinks, bin],
+  places: [washroom, backroom, fridges, sink, drinks, bin, fryer, pastimes],
   kitchen,
   extinguisher,
   tongs,
@@ -502,13 +510,15 @@ function frame(now) {
   scraps.update(dt, time);
   solids.gather();
   clocks.forEach((clock) => clock.update(camera.position));
-  fryer.update(dt, time, camera);
+  fryer.update(dt, time);
+  pastimes.update(dt);
+  droplets.update(dt);
   backroom.film(renderer, dt, filmShop);
   const shopVisible = !washroom.sealed && !backroom.sealed;
   assets.shop.visible = assets.street.visible = shopVisible;
   dressed.burners.forEach((material, i) => (material.emissiveIntensity = burnerGlow[i] * (1 + 0.025 * Math.sin(time * 7.3) * Math.sin(time * 3.1))));
   if (street.lampGlow) street.lampGlow.emissiveIntensity = lampGlow * flicker(time);
-  dressed.broadcast?.update(time);
+  if (pastimes.tv.on) dressed.broadcast?.update(time);
   grade.uniforms.time.value = time;
   if (shopVisible) mirror.render(renderer, scene, camera, dressed.unmirrored);
   seeThrough(camera);
@@ -519,7 +529,7 @@ function frame(now) {
   composer.render();
 }
 
-if (import.meta.env.DEV) window.shop = { renderer, scene, camera, player, bloom, frame, dressed, slicer, controls, washroom, backroom, fridges, extinguisher, clocks, fryer, kitchen, sink, drinks, bin, solids, tongs, scraps };
+if (import.meta.env.DEV) window.shop = { renderer, scene, camera, player, bloom, frame, dressed, slicer, controls, washroom, backroom, fridges, extinguisher, clocks, fryer, kitchen, sink, drinks, bin, solids, tongs, scraps, droplets, pastimes };
 
 renderer.setAnimationLoop(frame);
 renderer.domElement.classList.add('ready');

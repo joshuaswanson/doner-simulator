@@ -26,7 +26,7 @@ export class Ambience {
 
     for (const x of [3.33, 4.11]) this.hum([x, 0.4, -7], x === 3.33 ? 50 : 49.4);
     this.loop(noiseBuffer(context, 4, sizzle()), [0.4, 1.3, -1.3], 'highpass', 2600, 0.30);
-    this.loop(noiseBuffer(context, 5, sizzle()), [0.4, 1.0, -3.05], 'bandpass', 3800, 0.20);
+    this.oil = this.loop(noiseBuffer(context, 5, sizzle()), [0.4, 1.0, -3.05], 'bandpass', 3800, 0.20);
     this.loop(this.white, [0.5, 2.3, -2.2], 'lowpass', 420, 0.10);
     this.loop(this.white, [2, 1.5, 1.5], 'lowpass', 130, 0.35);
   }
@@ -45,6 +45,11 @@ export class Ambience {
     const gain = new GainNode(this.context, { gain: volume });
     source.connect(filter).connect(gain).connect(this.panner(position));
     source.start();
+    return gain;
+  }
+
+  frying(amount) {
+    this.oil?.gain.setTargetAtTime(0.012 + 0.24 * amount, this.context.currentTime, 0.12);
   }
 
   hum(position, base) {
@@ -178,6 +183,24 @@ export class Ambience {
   sizzle(position) {
     if (!this.context) return;
     this.burst(position, { type: 'highpass', from: 3800, to: 5200, volume: 0.30, attack: 0.03, hold: 0.7, release: 1.8 });
+  }
+
+  neon(position, on) {
+    if (!this.context) return;
+    this.button(position);
+    if (on) for (let i = 0; i < 3; i++) setTimeout(() => this.burst(position, { type: 'bandpass', from: 2400, to: 1700, volume: 0.10, attack: 0.002, hold: 0.03, release: 0.05, Q: 5 }), [80, 400, 620][i]);
+  }
+
+  /** A can cracking, a bottle being unscrewed or foil being peeled. */
+  open(position, kind) {
+    if (!this.context) return;
+    if (kind === 'can') {
+      this.burst(position, { type: 'bandpass', from: 3200, to: 1500, volume: 0.9, attack: 0.001, hold: 0.008, release: 0.035, Q: 2 });
+      this.burst(position, { type: 'highpass', from: 5200, to: 3600, volume: 0.42, attack: 0.012, hold: 0.09, release: 0.55 });
+    } else if (kind === 'bottle') {
+      this.burst(position, { type: 'bandpass', from: 2100, to: 2600, volume: 0.30, attack: 0.004, hold: 0.02, release: 0.06, Q: 3 });
+      this.burst(position, { type: 'highpass', from: 4200, to: 6200, volume: 0.32, attack: 0.05, hold: 0.25, release: 0.70 });
+    } else for (let i = 0; i < 6; i++) setTimeout(() => this.burst(position, { type: 'highpass', from: 2600 + Math.random() * 1800, to: 3800, volume: 0.16, attack: 0.003, hold: 0.02, release: 0.05 }), i * 110 + Math.random() * 50);
   }
 
   unseal(position) {
