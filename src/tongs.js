@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { LOAF } from './bread.js';
 import { carriedInFront } from './inhand.js';
 import { lightAt } from './lightvolume.js';
 import { PIECE_LENGTH } from './flakes.js';
@@ -12,8 +13,8 @@ const REACH = 1.9;
 const REST = { position: new THREE.Vector3(0.62, 0.9225, -1.305), forward: new THREE.Vector3(-1, -0.03, 0) };
 const CARRIED = new THREE.Vector3(0.185, -0.205, -0.27);
 const CARRIED_FORWARD = new THREE.Vector3(-0.30, 0.10, -1);
-const SPREAD = { shut: 0.012, idle: 0.085, wide: 0.21 };
-const WAD = { thick: 0.0155, high: 0.026, long: 0.026 };
+const SPREAD = { shut: 0.012, idle: 0.085, wide: 0.27 };
+const WAD = { thick: 0.0200, high: 0.033, long: 0.034 };
 const SCOOP = { at: LENGTH * 0.95, inside: 0.0100 };
 const CLEAR = { side: 0.0015, edge: 0.0065, tip: 0.0065 };
 const RINGS = 140;
@@ -179,6 +180,11 @@ export class Tongs {
       }
     }
     const fixed = this.solids.hit(ray, REACH);
+    const onBread = kitchen.loafOn(ray);
+    if (onBread && onBread.distance < Math.min(REACH, fixed?.distance ?? Infinity)) {
+      const point = onBread.point.clone().setY(onBread.loaf.position.y + LOAF.height + ABOVE.ground);
+      return { distance: onBread.distance, meat: true, act: () => this.reach({ point }) };
+    }
     const onSpit = this.slicer.meatOn(ray);
     if (onSpit && onSpit.distance < (fixed?.distance ?? Infinity)) return { distance: onSpit.distance, meat: true, act: () => this.reach({ point: ray.at(onSpit.distance - 0.05, new THREE.Vector3()) }) };
     if (!fixed) return null;

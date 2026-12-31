@@ -19,6 +19,8 @@ const twist = new THREE.Quaternion();
 const nudge = new THREE.Vector3();
 const thin = new THREE.Vector3();
 
+const cellKey = (x, y, z) => (x + 512) + (y + 512) * 1024 + (z + 512) * 1048576;
+
 /** Limp strips of meat pushed about by two closing arms and by each other, in the tongs' own space. */
 export class Squeeze {
   /** `depthInArm(point, side, cos, sin)` says how far a point has sunk into an arm spread by that angle, whose inside starts `nearest` from its hinge line; the wad gathers round `centre` within `reach`. */
@@ -83,21 +85,31 @@ export class Squeeze {
   pushApart() {
     const { strips } = this;
     for (const { beads, at, facing, length, flex } of strips) beads.forEach((bead, i) => bend(bead.set(BEADS[i] * length, 0, 0), length, flex).applyQuaternion(facing).add(at));
-    for (let i = 0; i < strips.length; i++) {
-      for (let j = i + 1; j < strips.length; j++) {
-        if (strips[i].at.distanceTo(strips[j].at) > (strips[i].length + strips[j].length) / 2) continue;
-        for (let m = 0; m < BEADS.length; m++) {
-          for (let n = 0; n < BEADS.length; n++) {
-            const [a, b] = [strips[i].beads[m], strips[j].beads[n]];
-            const apart = between.subVectors(a, b).length();
-            if (apart >= STRIP_GAP || apart < 1e-6) continue;
-            between.multiplyScalar((STRIP_GAP - apart) / apart / 4);
-            this.push(strips[i], a, between, BEADS[m], 0);
-            this.push(strips[j], b, between.negate(), BEADS[n], 0);
-          }
+    const cells = new Map();
+    for (const strip of strips) {
+      strip.beads.forEach((bead, m) => {
+        const [x, y, z] = [bead.x, bead.y, bead.z].map((v) => Math.floor(v / STRIP_GAP));
+        for (let near = 0; near < 27; near++) {
+          const others = cells.get(cellKey(x + (near % 3) - 1, y + (Math.floor(near / 3) % 3) - 1, z + Math.floor(near / 9) - 1));
+          if (others) for (const other of others) if (other.strip !== strip) this.part(strip, m, other.strip, other.m);
         }
-      }
+      });
+      strip.beads.forEach((bead, m) => {
+        const key = cellKey(...[bead.x, bead.y, bead.z].map((v) => Math.floor(v / STRIP_GAP)));
+        if (cells.has(key)) cells.get(key).push({ strip, m });
+        else cells.set(key, [{ strip, m }]);
+      });
     }
+  }
+
+  /** Moves two strips away from each other where a bead of one touches a bead of the other. */
+  part(one, m, other, n) {
+    const [a, b] = [one.beads[m], other.beads[n]];
+    const apart = between.subVectors(a, b).length();
+    if (apart >= STRIP_GAP || apart < 1e-6) return;
+    between.multiplyScalar((STRIP_GAP - apart) / apart / 4);
+    this.push(one, a, between, BEADS[m], 0);
+    this.push(other, b, between.negate(), BEADS[n], 0);
   }
 
   /** Whether the strip was in the way of an arm. */

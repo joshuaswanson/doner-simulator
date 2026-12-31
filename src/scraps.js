@@ -10,8 +10,11 @@ const STEEP = 0.74;
 const CELL = 0.012;
 const LAYER = 0.0030;
 const HIGHEST = 0.05;
-export const CLUMP = 36;
-const MOST_IN_BREAD = CLUMP * 3;
+export const CLUMP = 72;
+const PORTION = 36;
+const MOST_IN_BREAD = PORTION * 4;
+const ON_BREAD = 0.0035;
+const SLIDE = { start: 0.05, least: 0.9, friction: 0.22, off: 1.15 };
 const UP = new THREE.Vector3(0, 1, 0);
 
 const lightOn = (point) => lightAt(point).toArray().map((c) => c * 0.62);
@@ -36,7 +39,7 @@ export class Scraps {
 
   /** Picks up a clump round a point, of those pieces that `within` accepts. */
   grab(point, within) {
-    const taken = this.flakes.gather(point, 0.056, CLUMP, within);
+    const taken = this.flakes.gather(point, 0.072, CLUMP, within);
     for (const piece of taken) {
       if (piece.heap) this.heaps.set(piece.heap, Math.max(0, this.heaps.get(piece.heap) - LAYER));
       piece.heap = null;
@@ -48,11 +51,11 @@ export class Scraps {
   }
 
   countFillings() {
-    for (const loaf of this.kitchen.batch.loaves) loaf.filled = this.inBread.filter((each) => each.loaf === loaf && each.inside).length / CLUMP;
+    for (const loaf of this.kitchen.batch.loaves) loaf.filled = this.inBread.filter((each) => each.loaf === loaf).length / PORTION;
   }
 
   hasRoom(loaf) {
-    return loaf.slit >= 1 && loaf.filled * CLUMP + CLUMP / 2 < MOST_IN_BREAD;
+    return loaf.slit >= 1 && loaf.filled * PORTION + CLUMP / 2 < MOST_IN_BREAD;
   }
 
   /** Lets go of pieces in mid-air. */
@@ -87,11 +90,8 @@ export class Scraps {
 
   /** Where something let go here comes to lie; from a steep side it slides on down. */
   landing(x, y, z) {
-    const loaf = this.kitchen.batch.loaves.find(({ position, support }) => support !== null && position.y < y && Math.hypot(position.x - x, position.z - z) < LOAF.radius * 0.85);
-    if (loaf) {
-      const rise = LOAF.height * Math.sqrt(1 - (Math.hypot(loaf.position.x - x, loaf.position.z - z) / LOAF.radius) ** 2 * 0.8);
-      return { point: new THREE.Vector3(x, loaf.position.y + rise + 0.003, z), normal: UP, loaf };
-    }
+    const loaf = this.breadUnder(x, y, z);
+    if (loaf) return { point: new THREE.Vector3(x, this.topOf(loaf, x, z) + ON_BREAD, z), normal: UP, loaf };
     const { centre, half } = BASIN;
     const within = (value, middle, reach) => THREE.MathUtils.clamp(value, middle - reach + 0.03, middle + reach - 0.03);
     if (y > centre.y && Math.abs(x - centre.x) < half.x && Math.abs(z - centre.z) < half.z) {
@@ -114,6 +114,58 @@ export class Scraps {
     return found && this.onTop(found);
   }
 
+  topOf({ position, quaternion, gape }, x, z) {
+    const local = new THREE.Vector3(x - position.x, 0, z - position.z).applyQuaternion(quaternion.clone().invert());
+    return position.y + this.kitchen.batch.domeAt(Math.hypot(local.x, local.z)) + lipAt(local.x, gape).lift;
+  }
+
+  breadUnder(x, y, z) {
+    const { loaves } = this.kitchen.batch;
+    const below = loaves.filter(({ position, carried }) => !carried && position.y < y && Math.hypot(position.x - x, position.z - z) < LOAF.radius);
+    const loaf = below.sort((a, b) => b.position.y - a.position.y)[0];
+    if (!loaf) return null;
+    const drop = y - this.topOf(loaf, x, z);
+    return drop > 0 && this.solids.under(x, y, z, drop) ? null : loaf;
+  }
+
+  /** Carries a piece down the dome of a loaf until it drops off the rim, or the loaf is taken from under it. */
+  slideOff(each, dt) {
+    const { piece, landing: { loaf } } = each;
+    const { position } = loaf;
+    if (!each.slide) {
+      const out = new THREE.Vector2(this.at.x - position.x, this.at.z - position.z);
+      const far = out.length();
+      if (far < 0.012) out.set(Math.random() - 0.5, Math.random() - 0.5);
+      each.slide = { out: out.normalize(), far, speed: SLIDE.start, from: position.clone(), yaw: anyTurn() };
+      if (each.sounds) this.ambience.splat(this.at, false);
+    }
+    const { slide } = each;
+    const { out } = slide;
+    const topAt = (far) => this.topOf(loaf, position.x + out.x * far, position.z + out.y * far);
+    const steep = Math.atan2(topAt(slide.far - 0.004) - topAt(slide.far + 0.004), 0.008);
+    const taken = loaf.carried || slide.from.distanceTo(position) > 0.01;
+    if (!taken && slide.far < LOAF.radius * 0.97 && steep < SLIDE.off) {
+      slide.speed += Math.max(SLIDE.least, GRAVITY * (Math.sin(steep) - SLIDE.friction * Math.cos(steep))) * dt;
+      slide.far += slide.speed * Math.cos(steep) * dt;
+      const normal = new THREE.Vector3(out.x * Math.sin(steep), Math.cos(steep), out.y * Math.sin(steep));
+      this.at.set(position.x + out.x * slide.far, topAt(slide.far), position.z + out.y * slide.far).addScaledVector(normal, ON_BREAD);
+      this.turn.setFromUnitVectors(UP, normal).multiply(slide.yaw);
+      this.flakes.place(piece, this.at.lerpVectors(piece.position, this.at, 1 - Math.exp(-40 * dt)), piece.quaternion.clone().slerp(this.turn, 1 - Math.exp(-18 * dt)));
+      return true;
+    }
+    const { x, y, z } = this.at;
+    const past = taken ? 0 : LOAF.radius - slide.far + 0.016 + Math.random() * 0.045;
+    const landing = this.landing(x + out.x * past, y, z + out.y * past);
+    if (!landing) {
+      this.flakes.vanish(piece);
+      return false;
+    }
+    const seconds = Math.sqrt((2 * Math.max(0.01, y - landing.point.y)) / GRAVITY);
+    each.drift.set(landing.point.x - x, landing.point.z - z).divideScalar(seconds);
+    Object.assign(each, { landing, slide: null, speed: 0, sounds: false });
+    return true;
+  }
+
   swims({ middle, half, square }, x, z) {
     const [a, b] = [Math.abs(x - middle.x) / half.x, Math.abs(z - middle.y) / half.y];
     return square ? Math.max(a, b) < 1 : Math.hypot(a, b) < 1.15;
@@ -130,7 +182,7 @@ export class Scraps {
 
   /** Tucks pieces between the halves of a sliced loaf. */
   stuff(pieces, loaf) {
-    const before = Math.round(loaf.filled * CLUMP);
+    const before = Math.round(loaf.filled * PORTION);
     pieces.filter(({ gone }) => !gone).forEach((piece, i) => {
       const share = (before + i) / MOST_IN_BREAD;
       const depth = LOAF.hinge + 0.010 + 0.058 * Math.sqrt(Math.random());
@@ -139,7 +191,7 @@ export class Scraps {
       Object.assign(piece, { held: false, resting: true });
       this.flakes.slacken(piece);
       this.flakes.show(piece, false);
-      this.inBread.push({ piece, loaf, inside: true, spot, turn: flatOn(UP, 0.5), blend: -i * 0.03, start: piece.position.clone(), startTurn: piece.quaternion.clone() });
+      this.inBread.push({ piece, loaf, spot, turn: flatOn(UP, 0.5), blend: -i * 0.015, start: piece.position.clone(), startTurn: piece.quaternion.clone() });
     });
     this.countFillings();
     this.ambience.splat(loaf.position, false);
@@ -164,6 +216,7 @@ export class Scraps {
       this.flakes.place(piece, this.at, this.turn);
       return true;
     }
+    if (landing.loaf) return this.slideOff(each, dt);
     if (!each.settle) {
       each.end = flatOn(landing.normal, landing.pool ? 0.15 : 0.45);
       if (landing.ground !== undefined) this.flakes.cast(piece, landing.point, each.end, landing.ground, landing.normal);
@@ -177,10 +230,6 @@ export class Scraps {
     this.flakes.place(piece, this.at.lerp(landing.point, ease), this.turn.copy(piece.quaternion).slerp(each.end, ease));
     if (each.settle < 0.3) return true;
     piece.heap = landing.heap;
-    if (landing.loaf) {
-      const spot = landing.point.clone().sub(landing.loaf.position).applyQuaternion(landing.loaf.quaternion.clone().invert());
-      this.inBread.push({ piece, loaf: landing.loaf, spot, turn: landing.loaf.quaternion.clone().invert().multiply(each.end), blend: 1 });
-    }
     const pool = landing.pool ?? this.pools.find((other) => this.swims(other, landing.point.x, landing.point.z) && Math.abs(landing.point.y - 0.77) < 0.08);
     if (pool || landing.basin) this.wet.push({ piece, pool, basin: landing.basin, floor: landing.pool ? -Infinity : landing.point.y, ground: landing.ground, phase: Math.random() * 6 });
     return false;
@@ -221,11 +270,11 @@ export class Scraps {
     return true;
   }
 
-  /** Keeps fillings and toppings with their bread. */
+  /** Keeps fillings in their bread. */
   follow(dt) {
     let lost = false;
     for (const each of this.inBread) {
-      const { piece, loaf, inside, spot, turn } = each;
+      const { piece, loaf, spot, turn } = each;
       if (piece.gone || loaf.position.y < -1) {
         if (!piece.gone) this.flakes.vanish(piece);
         lost = true;
@@ -233,13 +282,9 @@ export class Scraps {
       }
       const still = each.blend >= 1 && each.gape === loaf.gape && each.carried === loaf.carried && each.last?.equals(loaf.position);
       if (still) continue;
-      this.at.copy(spot);
-      this.turn.copy(turn);
-      if (inside) {
-        const { lift, slope } = lipAt(spot.x, loaf.gape);
-        this.at.set(spot.x, LOAF.equator + 0.0025 + lift * spot.y * 0.92, spot.z);
-        this.turn.premultiply(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 0, 1), Math.atan(slope * spot.y)));
-      }
+      const { lift, slope } = lipAt(spot.x, loaf.gape);
+      this.at.set(spot.x, LOAF.equator + 0.0025 + lift * spot.y * 0.92, spot.z);
+      this.turn.setFromAxisAngle(new THREE.Vector3(0, 0, 1), Math.atan(slope * spot.y)).multiply(turn);
       this.at.applyQuaternion(loaf.quaternion).add(loaf.position);
       this.turn.premultiply(loaf.quaternion);
       if (each.blend < 1) {
@@ -251,7 +296,7 @@ export class Scraps {
       this.flakes.place(piece, this.at, this.turn);
       this.flakes.show(piece, loaf.carried);
       if (each.blend >= 1 && (!each.last || each.last.distanceTo(loaf.position) > 0.002)) {
-        const edge = inside ? THREE.MathUtils.smoothstep(Math.hypot(spot.x, spot.z), 0.050, 0.092) : 1;
+        const edge = THREE.MathUtils.smoothstep(Math.hypot(spot.x, spot.z), 0.050, 0.092);
         this.flakes.relight(piece, lightOn(this.at), 0.40 + 0.5 * edge);
       }
       Object.assign(each, { gape: loaf.gape, carried: loaf.carried, last: loaf.position.clone() });

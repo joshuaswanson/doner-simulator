@@ -165,6 +165,20 @@ export class Kitchen {
     return this.caster.intersectObject(box)[0];
   }
 
+  /** The nearest loaf lying in the open along the ray. */
+  loafOn(ray) {
+    this.caster.ray.copy(ray);
+    let nearest = null;
+    for (const loaf of this.batch.loaves) {
+      if (loaf.carried || loaf.inOven) continue;
+      this.shape.position.copy(loaf.position).y += LOAF.height / 2;
+      this.shape.updateMatrixWorld();
+      const hit = this.caster.intersectObject(this.shape)[0];
+      if (hit && !(nearest?.distance <= hit.distance)) nearest = { loaf, distance: hit.distance, point: hit.point };
+    }
+    return nearest;
+  }
+
   knifeTarget() {
     return { knife: true, act: () => {
       this.knife.toggle();

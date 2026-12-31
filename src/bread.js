@@ -4,6 +4,7 @@ import { useBakedLight } from './materials.js';
 
 const BAKED = { equator: 0.0145, height: 0.052 };
 export const LOAF = { radius: 0.092, height: 0.074, equator: 0.0175, hinge: 0.031, crease: 0.012, spacing: 0.0690 };
+const DOME_STEPS = 24;
 const UP = new THREE.Vector3(0, 1, 0);
 
 /** How far the upper lip of a cut loaf is raised at x, and how steeply it rises there. */
@@ -13,6 +14,18 @@ export function lipAt(x, gape) {
   if (past <= -crease) return { lift: 0, slope: 0 };
   if (past >= crease) return { lift: gape * past, slope: gape };
   return { lift: (gape * (past + crease) ** 2) / (4 * crease), slope: (gape * (past + crease)) / (2 * crease) };
+}
+
+/** Height of a baked loaf's top at evenly spaced distances from its middle. */
+function domeOf(geometry) {
+  const positions = geometry.getAttribute('position');
+  const heights = new Array(DOME_STEPS + 1).fill(0);
+  for (let i = 0; i < positions.count; i++) {
+    const step = Math.min(DOME_STEPS, Math.round((Math.hypot(positions.getX(i), positions.getZ(i)) / LOAF.radius) * DOME_STEPS));
+    heights[step] = Math.max(heights[step], positions.getY(i));
+  }
+  for (let step = DOME_STEPS - 1; step >= 0; step--) heights[step] = Math.max(heights[step], heights[step + 1]);
+  return heights;
 }
 
 /** Lets the dough rise to the loaf's full height, the dome more than the base. */
@@ -183,6 +196,7 @@ export class LoafBatch {
   constructor(scene, model, count) {
     const source = model.getObjectByName('loaf');
     const geometry = risen(source.geometry.clone());
+    this.dome = domeOf(geometry);
     geometry.setAttribute('part', geometry.getAttribute('color'));
     geometry.deleteAttribute('color');
     this.loaves = Array.from({ length: count }, (_, i) => new Loaf(i));
@@ -200,6 +214,13 @@ export class LoafBatch {
     scene.add(this.mesh, this.shadows);
     this.matrix = new THREE.Matrix4();
     this.flat = new THREE.Quaternion();
+  }
+
+  /** How high a whole loaf's top stands above its base, this far from its middle. */
+  domeAt(far) {
+    const at = Math.min(far / LOAF.radius, 1) * DOME_STEPS;
+    const step = Math.min(DOME_STEPS - 1, Math.floor(at));
+    return THREE.MathUtils.lerp(this.dome[step], this.dome[step + 1], at - step);
   }
 
   update(dt) {
