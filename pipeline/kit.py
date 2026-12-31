@@ -1,4 +1,5 @@
 import math
+from contextlib import contextmanager
 from pathlib import Path
 
 import bmesh
@@ -14,6 +15,8 @@ groups = {}
 materials = {}
 tile_size = {}
 colliders = []
+props = []
+loose = []
 rng = np.random.default_rng(11)
 
 
@@ -80,7 +83,58 @@ def add(group, mesh, *material_names):
     obj = bpy.data.objects.new(mesh.name, mesh)
     bpy.context.scene.collection.objects.link(obj)
     groups.setdefault(group, []).append(obj)
+    if loose:
+        number = mesh.attributes.new("_PROP", "FLOAT", "POINT")
+        number.data.foreach_set("value", [float(loose[-1])] * len(mesh.vertices))
+        obj["loose"] = True
     return obj
+
+
+@contextmanager
+def prop(name, mass, boxes=(), frame=None):
+    """Everything added inside belongs to one thing that can be picked up. Hollow things give the boxes they are made of, in their own frame."""
+    if loose:
+        yield
+        return
+    frame = frame or Matrix.Identity(4)
+    turn = frame.to_quaternion()
+    solid = []
+    for low, high in boxes:
+        x, y, z = frame @ ((Vector(low) + Vector(high)) / 2)
+        half = [(b - a) / 2 for a, b in zip(low, high)]
+        solid.append([round(v, 5) for v in (x, z, -y, half[0], half[2], half[1], turn.x, turn.z, -turn.y, turn.w)])
+    props.append({"name": name, "mass": mass, **({"boxes": solid} if solid else {})})
+    loose.append(len(props))
+    try:
+        yield
+    finally:
+        loose.pop()
+
+
+def tub(x, y, z, wall):
+    """The floor and four walls of an open box of this half width, half depth and height."""
+    return [((-x, -y, 0), (x, y, wall)), ((-x, -y, 0), (-x + wall, y, z)), ((x - wall, -y, 0), (x, y, z)), ((-x, -y, 0), (x, -y + wall, z)), ((-x, y - wall, 0), (x, y, z))]
+
+
+CHAIR = [((-0.21, -0.24, 0.33), (0.21, 0.19, 0.47)), ((-0.205, 0.10, 0.45), (0.205, 0.215, 0.64)), ((-0.21, 0.14, 0.62), (0.21, 0.265, 0.82)), ((-0.21, 0.20, 0.80), (0.21, 0.325, 0.973)),
+         *(((x - 0.02, y - 0.02, 0), (x + 0.02, y + 0.02, 0.35)) for x in (-0.158, 0.158) for y in (-0.205, 0.185))]
+
+
+@contextmanager
+def chair(position, turn, group="vtx"):
+    """A chair, together with whatever is added to it inside."""
+    with prop("chair", 6.5, CHAIR, Matrix.Translation(Vector(position)) @ Matrix.Rotation(math.radians(turn), 4, "Z")):
+        place("dining_chair_02", position, turn, 1.0, group)
+        yield
+
+
+CRATES = {"plastic_crate_01": tub(0.149, 0.204, 0.252, 0.010), "plastic_crate_02": tub(0.253, 0.203, 0.252, 0.010)}
+
+
+def crate(name, position, turn, scale, group="vtx"):
+    frame = Matrix.Translation(Vector(position)) @ Matrix.Rotation(math.radians(turn), 4, "Z")
+    with prop("crate", 1.6, [([v * scale for v in low], [v * scale for v in high]) for low, high in CRATES[name]], frame):
+        place(name, position, turn, scale, group)
 
 
 def make_mesh(vertices, faces, uvs=None, smooth=False, sharp_angle=None):

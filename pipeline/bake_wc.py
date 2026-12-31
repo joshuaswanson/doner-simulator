@@ -21,6 +21,7 @@ VIEWS = {
 bpy.ops.wm.read_factory_settings(use_empty=True)
 use_gpu()
 shop.build()
+in_shop = len(kit.props)
 wc.build()
 log("built", {name: len(objects) for name, objects in kit.groups.items()})
 (OUT / "liquids.json").write_text(json.dumps(wc.liquid_shapes()))
@@ -31,4 +32,4 @@ if PREVIEW:
     preview(VIEWS)
     sys.exit()
 
-bake_room("wc", wc.SOLID, [wc.SMALL, wc.DOOR, wc.PUMP, "wcflushbig", "wcflushsmall"], [wc.GLOW, wc.MIRROR])
+bake_room("wc", wc.SOLID, [wc.SMALL, wc.DOOR, wc.PUMP, "wcflushbig", "wcflushsmall"], [wc.GLOW, wc.MIRROR], in_shop)

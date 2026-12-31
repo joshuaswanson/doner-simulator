@@ -20,6 +20,7 @@ VIEWS = {
 bpy.ops.wm.read_factory_settings(use_empty=True)
 use_gpu()
 shop.build()
+in_shop = len(kit.props)
 backroom.build()
 log("built", {name: len(objects) for name, objects in kit.groups.items()})
 for obj in kit.groups["glass"] + kit.groups["proxy"] + kit.groups["fridgeglassleft"] + kit.groups["fridgeglassright"]:
@@ -30,4 +31,4 @@ if PREVIEW:
     sys.exit()
 
 hands = [f"back{name}" for name in ("hour", "minute", "second")]
-bake_room("backroom", backroom.SOLID, [backroom.SMALL, backroom.DOOR, *hands], [backroom.GLOW, backroom.SCREEN])
+bake_room("backroom", backroom.SOLID, [backroom.SMALL, backroom.DOOR, *hands], [backroom.GLOW, backroom.SCREEN], in_shop)

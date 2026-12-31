@@ -365,12 +365,17 @@ def back_counter():
     cylinder("fix", "chrome", (0.09, y, 0.905), 0.026, 0.05, 24)
     tube("fix", "chrome", rounded_path([(0.09, y, 0.94), (0.09, y, 1.24), (0.32, y, 1.24), (0.32, y, 1.13)], 0.08, 10), 0.011, 14)
     tube("fix", "chrome", [(0.09, y, 0.955), (0.13, y + 0.07, 0.985)], 0.006, 10)
-    place("multi_cleaner_bottle", (0.12, 4.66, 0.905), 70)
-    place("wooden_cutting_board", (0.36, 4.98, 0.905), 90, 1.0)
+    with prop("bottle", 0.8):
+        place("multi_cleaner_bottle", (0.12, 4.66, 0.905), 70)
+    with prop("wood", 1.3):
+        place("wooden_cutting_board", (0.36, 4.98, 0.905), 90, 1.0)
     for x, dy, turn in ((0.30, 4.92, 20), (0.40, 5.0, 130)):
-        place("yellow_onion", (x, dy, 0.945), turn)
-    place("lemon", (0.33, 5.07, 0.985), 20, 1.0, tilt=(80, "X"))
-    knife((0.47, 4.88, 0.952), 80)
+        with prop("onion", 0.15):
+            place("yellow_onion", (x, dy, 0.945), turn)
+    with prop("lemon", 0.1):
+        place("lemon", (0.33, 5.07, 0.985), 20, 1.0, tilt=(80, "X"))
+    with prop("knife", 0.18):
+        knife((0.47, 4.88, 0.952), 80)
 
     box("fix", "steel", 0.0, 4.15, 1.50, 0.28, 5.35, 1.52, 0.003)
     for y in (4.25, 5.25):
@@ -450,8 +455,9 @@ def hanging_ladle(position, r):
 
 def cup_stack(position, count):
     x, y, z = position
-    for i in range(count):
-        lathe("vtx", "paper", [(0, 0), (0.028, 0), (0.040, 0.092), (0.0425, 0.092), (0.0425, 0.096), (0.038, 0.096)], (x, y, z + i * 0.011), 20)
+    with prop("cups", 0.06):
+        for i in range(count):
+            lathe("vtx", "paper", [(0, 0), (0.028, 0), (0.040, 0.092), (0.0425, 0.092), (0.0425, 0.096), (0.038, 0.096)], (x, y, z + i * 0.011), 20)
 
 
 FOAM_BOX = [(0, 0.056, 0.052), (0.002, 0.060, 0.056), (0.027, 0.071, 0.066), (0.0285, 0.0765, 0.0715), (0.0302, 0.0768, 0.0718), (0.0306, 0.0752, 0.0702), (0.0310, 0.0768, 0.0718),
@@ -463,22 +469,24 @@ def takeaway_boxes(position, count):
     x, y, z = position
     for i in range(max(2, round(count * 0.036 / 0.0585))):
         matrix = Matrix.Translation((x + rng.normal(0, 0.003), y + rng.normal(0, 0.003), z + i * 0.0570)) @ Matrix.Rotation(rng.normal(0, 0.045), 4, "Z")
-        parts = [wc.closed_loft("vtx", "foam", [[(px, py, level) for px, py in superellipse(0, 0, a, b, 7, 44) + [(a, 0)]] for level, a, b in FOAM_BOX])]
-        for side in (-1, 1):
-            parts.append(box("vtx", "foam", side * 0.0765 - 0.007, -0.014, 0.0285, side * 0.0765 + 0.007, 0.014, 0.0335, 0.002))
-            slope = [(side * 0.0716, -side * 0.032, 0.0352), (side * 0.0716, side * 0.032, 0.0352), (side * 0.0636, side * 0.032, 0.0548), (side * 0.0636, -side * 0.032, 0.0548)]
-            parts.append(quad("vtx", "foam_print", slope, ((0, 0.18), (1, 0.18), (1, 0.82), (0, 0.82))))
-        parts.append(sign("vtx", "foam_print", (0, 0, 0.0568), (0, 0, 1), 0.074, 0.037))
-        for part in parts:
-            part.data.transform(matrix)
+        with prop("foam", 0.03):
+            parts = [wc.closed_loft("vtx", "foam", [[(px, py, level) for px, py in superellipse(0, 0, a, b, 7, 44) + [(a, 0)]] for level, a, b in FOAM_BOX])]
+            for side in (-1, 1):
+                parts.append(box("vtx", "foam", side * 0.0765 - 0.007, -0.014, 0.0285, side * 0.0765 + 0.007, 0.014, 0.0335, 0.002))
+                slope = [(side * 0.0716, -side * 0.032, 0.0352), (side * 0.0716, side * 0.032, 0.0352), (side * 0.0636, side * 0.032, 0.0548), (side * 0.0636, -side * 0.032, 0.0548)]
+                parts.append(quad("vtx", "foam_print", slope, ((0, 0.18), (1, 0.18), (1, 0.82), (0, 0.82))))
+            parts.append(sign("vtx", "foam_print", (0, 0, 0.0568), (0, 0, 1), 0.074, 0.037))
+            for part in parts:
+                part.data.transform(matrix)
 
 
 def squeeze_bottle(position, label, cap):
-    x, y, z = position
-    lathe("vtx", "white_plastic", [(0, 0), (0.030, 0), (0.033, 0.004), (0.033, 0.034)], position, 24)
-    lathe("vtx", label, [(0.0335, 0.034), (0.0335, 0.114)], position, 24)
-    lathe("vtx", "white_plastic", [(0.033, 0.114), (0.033, 0.15), (0.026, 0.165)], position, 24)
-    lathe("vtx", cap, [(0.029, 0.163), (0.029, 0.180), (0.012, 0.188), (0.005, 0.225), (0.003, 0.225), (0, 0.222)], position, 20)
+    with prop("squeeze", 0.35):
+        x, y, z = position
+        lathe("vtx", "white_plastic", [(0, 0), (0.030, 0), (0.033, 0.004), (0.033, 0.034)], position, 24)
+        lathe("vtx", label, [(0.0335, 0.034), (0.0335, 0.114)], position, 24)
+        lathe("vtx", "white_plastic", [(0.033, 0.114), (0.033, 0.15), (0.026, 0.165)], position, 24)
+        lathe("vtx", cap, [(0.029, 0.163), (0.029, 0.180), (0.012, 0.188), (0.005, 0.225), (0.003, 0.225), (0, 0.222)], position, 20)
 
 
 def serving_counter():
@@ -527,15 +535,18 @@ def serving_counter():
             open_tray("fix", "steel", cx - hx, cy - hy, cx + hx, cy + hy, 0.835, 0.925)
             fill_bin(kind, (cx, cy, 0.868), (hx - 0.004, hy - 0.004))
             if row == 0 or kind in ("tomato", "cucumber"):
-                tongs((cx - 0.02, cy + 0.06, 0.935), rng.uniform(150, 200))
+                with prop("tongs", 0.1):
+                    tongs((cx - 0.02, cy + 0.06, 0.935), rng.uniform(150, 200))
 
     for i, sauce in enumerate(("garlic", "herb", "hot")):
         cx, cy = 1.62, 0.98 + i * 0.21
-        lathe("fix", "steel", [(0, 0), (0.078, 0), (0.082, 0.004), (0.082, 0.12), (0.090, 0.123), (0.090, 0.126), (0.079, 0.126), (0.079, 0.02)], (cx, cy, 0.92), 40, "metric")
-        lathe("vtx", f"sauce_{sauce}", [(0.0785, 0.0), (0.05, 0.001), (0, 0.0005)], (cx, cy, 1.018), 32, "cap")
-        tube("fix", "chrome", rounded_path([(cx + 0.02, cy, 1.0), (cx - 0.05, cy + 0.02, 1.10), (cx - 0.14, cy + 0.04, 1.19)], 0.03), 0.0045, 10)
+        with prop("pot", 2.6):
+            lathe("vtx", "steel", [(0, 0), (0.078, 0), (0.082, 0.004), (0.082, 0.12), (0.090, 0.123), (0.090, 0.126), (0.079, 0.126), (0.079, 0.02)], (cx, cy, 0.92), 40, "metric")
+            lathe("vtx", f"sauce_{sauce}", [(0.0785, 0.0), (0.05, 0.001), (0, 0.0005)], (cx, cy, 1.018), 32, "cap")
+            tube("vtx", "chrome", rounded_path([(cx + 0.02, cy, 1.0), (cx - 0.05, cy + 0.02, 1.10), (cx - 0.14, cy + 0.04, 1.19)], 0.03), 0.0045, 10)
     box("vtx", "oak", 1.79, 0.86, 0.92, 2.11, 1.18, 0.942, 0.004, segments=2)
-    open_tray("vtx", "steel", 1.79, 1.33, 2.13, 1.72, 0.921, 0.934)
+    with tray(1.79, 1.33, 2.13, 1.72, 0.921, 0.934):
+        open_tray("vtx", "steel", 1.79, 1.33, 2.13, 1.72, 0.921, 0.934)
     for i, (label, cap) in enumerate((("label_knoblauch", "white_plastic"), ("label_kraeuter", "white_plastic"), ("label_scharf", "red_paint"))):
         squeeze_bottle((1.60, 1.63 + i * 0.075, 0.92), label, cap)
 
@@ -547,27 +558,38 @@ def serving_counter():
     box("fix", "black", 1.71, y - 0.185, 1.02, 1.735, y + 0.185, 1.275, 0.006, rotate=(tilt, "Y", pivot), segments=2)
     screen = sign("emit", "register_screen", (1.7085, y, 1.1475), (-1, 0, 0), 0.352, 0.234)
     screen.data.transform(Matrix.Translation(pivot) @ Matrix.Rotation(math.radians(tilt), 4, "Y") @ Matrix.Translation(-Vector(pivot)))
-    box("fix", "black", 1.98, 4.30, 0.95, 2.06, 4.46, 0.972, 0.006, rotate=(-22, "Y"), segments=2)
-    for i in range(12):
-        bx, by = 2.045 - (i // 3) * 0.013, 4.35 + (i % 3) * 0.02
-        box("fix", "white_plastic", bx - 0.004, by - 0.007, 0.0, bx + 0.004, by + 0.007, 0.004, 0.001).data.transform(
-            Matrix.Translation((2.02, 4.38, 0.973)) @ Matrix.Rotation(math.radians(-22), 4, "Y") @ Matrix.Translation((-2.02, -4.38, 0)) @ Matrix.Translation((0.004, 0.01, 0)))
-    table_sign("sign_card", (2.10, 4.68, 0.92), 0.20, 0.142)
-    table_sign("tag_soup", (2.08, 4.02, 0.92), 0.17, 0.102)
-    jar((1.98, 4.92, 0.92), 0.055, 0.14)
-    for layer in range(8):
-        for kind in ("corn", "carrot", "jalapeno", "feta"):
-            blobs("vtx", kind, (1.98, 4.92, 0.928 + layer * 0.012), (0.043, 0.043), 0.004, 5, 0.011, (1, 1, 0.45), 10)
+    with prop("terminal", 0.3):
+        box("vtx", "black", 1.98, 4.30, 0.95, 2.06, 4.46, 0.972, 0.006, rotate=(-22, "Y"), segments=2)
+        for i in range(12):
+            bx, by = 2.045 - (i // 3) * 0.013, 4.35 + (i % 3) * 0.02
+            box("vtx", "white_plastic", bx - 0.004, by - 0.007, 0.0, bx + 0.004, by + 0.007, 0.004, 0.001).data.transform(
+                Matrix.Translation((2.02, 4.38, 0.973)) @ Matrix.Rotation(math.radians(-22), 4, "Y") @ Matrix.Translation((-2.02, -4.38, 0)) @ Matrix.Translation((0.004, 0.01, 0)))
+    with prop("sign", 0.12):
+        table_sign("sign_card", (2.10, 4.68, 0.92), 0.20, 0.142)
+    with prop("sign", 0.1):
+        table_sign("tag_soup", (2.08, 4.02, 0.92), 0.17, 0.102)
+    with prop("jar", 0.9):
+        jar((1.98, 4.92, 0.92), 0.055, 0.14)
+        for layer in range(8):
+            for kind in ("corn", "carrot", "jalapeno", "feta"):
+                blobs("vtx", kind, (1.98, 4.92, 0.928 + layer * 0.012), (0.043, 0.043), 0.004, 5, 0.011, (1, 1, 0.45), 10)
 
     for i in range(3):
         takeaway_boxes((1.80, 2.62 + i * 0.16, top_z + 0.016), 4 + i % 2)
     for i in range(14):
-        cylinder("vtx", "bread", (1.80, 3.28, top_z + 0.018 + i * 0.0032), 0.15 + 0.004 * math.sin(i * 2.3), 0.003, 36, 0.001)
+        with prop("yufka", 0.06):
+            cylinder("vtx", "bread", (1.80, 3.28, top_z + 0.018 + i * 0.0032), 0.15 + 0.004 * math.sin(i * 2.3), 0.003, 36, 0.001)
     paper_roll((1.80, 3.62, top_z + 0.016))
 
 
+def tray(x0, y0, x1, y1, z0, z1):
+    middle = Matrix.Translation(((x0 + x1) / 2, (y0 + y1) / 2, z0))
+    return prop("tray", 0.6, tub((x1 - x0) / 2 + 0.012, (y1 - y0) / 2 + 0.012, z1 - z0 + 0.002, 0.0035), middle)
+
+
 def paper_roll(position):
-    lathe("vtx", "paper", [(0.02, 0), (0.058, 0), (0.06, 0.002), (0.06, 0.218), (0.058, 0.22), (0.02, 0.22), (0.02, 0)], position, 32)
+    with prop("roll", 0.3):
+        lathe("vtx", "paper", [(0.02, 0), (0.058, 0), (0.06, 0.002), (0.06, 0.218), (0.058, 0.22), (0.02, 0.22), (0.02, 0)], position, 32)
 
 
 def jar(position, r, h):
@@ -771,9 +793,11 @@ def back_area():
         box("fix", "steel", sx0, sy0, z, sx1, sy1, z + 0.028, 0.003)
     block(sx0, sy0, sx1, sy1)
     for i, (x, turn) in enumerate(((0.48, 4), (0.98, -7))):
-        place("cardboard_box_01", (x, 7.17, 0.218), turn, 0.95)
+        with prop("carton", 3):
+            place("cardboard_box_01", (x, 7.17, 0.218), turn, 0.95)
     for i in range(4):
-        place("plastic_bottle_gallon", (0.36 + i * 0.17, 7.12, 0.748), 90 + rng.uniform(-8, 8))
+        with prop("jug", 3):
+            place("plastic_bottle_gallon", (0.36 + i * 0.17, 7.12, 0.748), 90 + rng.uniform(-8, 8))
     for i in range(3):
         for k in range(2):
             big_can((1.10 + (i % 2) * 0.16, 7.06 + (i // 2) * 0.17, 0.748 + k * 0.17))
@@ -782,12 +806,13 @@ def back_area():
     for i in range(2):
         takeaway_boxes((1.12 + i * 0.16, 7.10, 1.268), 8)
     for x, turn, scale in ((0.42, 3, 0.80), (0.80, -4, 0.74), (1.18, 176, 0.82)):
-        place("cardboard_box_01", (x, 7.16, 1.795), turn, scale)
+        with prop("carton", 2):
+            place("cardboard_box_01", (x, 7.16, 1.795), turn, scale)
     for k in range(2):
-        place("plastic_crate_01", (0.98, 6.66, k * 0.318), rng.uniform(-2, 2), 1.25)
+        crate("plastic_crate_01", (0.98, 6.66, k * 0.318), rng.uniform(-2, 2), 1.25)
     for i in range(16):
-        place("yellow_onion", (0.98 + rng.uniform(-0.12, 0.12), 6.66 + rng.uniform(-0.18, 0.18), 0.365 + rng.uniform(0.0, 0.06)), rng.uniform(0, 360), 1.0, tilt=(rng.uniform(0, 90), "X"))
-    block(0.74, 6.38, 1.22, 6.94)
+        with prop("onion", 0.15):
+            place("yellow_onion", (0.98 + rng.uniform(-0.12, 0.12), 6.66 + rng.uniform(-0.18, 0.18), 0.365 + rng.uniform(0.0, 0.06)), rng.uniform(0, 360), 1.0, tilt=(rng.uniform(0, 90), "X"))
 
     box("fix", "black", 2.66, 7.00, 0, 2.93, 7.36, 0.62, 0.012, segments=2)
     box("fix", "steel", 2.655, 6.995, 0.62, 2.935, 7.365, 0.64, 0.004)
@@ -797,9 +822,10 @@ def back_area():
 
 
 def big_can(position):
-    lathe("vtx", "red_paint", [(0.074, 0.012), (0.074, 0.150)], position, 28)
-    lathe("vtx", "tin", [(0, 0.004), (0.070, 0.004), (0.076, 0), (0.076, 0.010), (0.074, 0.012)], position, 28)
-    lathe("vtx", "tin", [(0.074, 0.150), (0.076, 0.153), (0.076, 0.162), (0.071, 0.162), (0.070, 0.157), (0, 0.157)], position, 28)
+    with prop("tin", 0.9):
+        lathe("vtx", "red_paint", [(0.074, 0.012), (0.074, 0.150)], position, 28)
+        lathe("vtx", "tin", [(0, 0.004), (0.070, 0.004), (0.076, 0), (0.076, 0.010), (0.074, 0.012)], position, 28)
+        lathe("vtx", "tin", [(0.074, 0.150), (0.076, 0.153), (0.076, 0.162), (0.071, 0.162), (0.070, 0.157), (0, 0.157)], position, 28)
 
 
 def clock(group, hands, location, turn):
@@ -832,28 +858,36 @@ def table(y, messy):
     block(x - half, y - half, WIDTH, y + half)
     for side, wobble in ((-1, 5), (1, -8)):
         cy = y + side * 0.40
-        place("dining_chair_02", (x - 0.02, cy, 0), (0 if side > 0 else 180) + wobble)
-        block(x - 0.25, cy - 0.24, x + 0.23, cy + 0.24)
+        with chair((x - 0.02, cy, 0), (0 if side > 0 else 180) + wobble):
+            pass
 
     nx, ny = 4.46, y - 0.12
-    box("vtx", "steel", nx - 0.05, ny - 0.055, z, nx + 0.05, ny + 0.055, z + 0.13, 0.008, segments=2)
-    box("vtx", "black", nx - 0.052, ny - 0.035, z + 0.02, nx - 0.049, ny + 0.035, z + 0.11, 0)
-    box("vtx", "paper", nx - 0.062, ny - 0.03, z + 0.03, nx - 0.048, ny + 0.03, z + 0.10, 0.003)
+    with prop("dispenser", 0.6):
+        box("vtx", "steel", nx - 0.05, ny - 0.055, z, nx + 0.05, ny + 0.055, z + 0.13, 0.008, segments=2)
+        box("vtx", "black", nx - 0.052, ny - 0.035, z + 0.02, nx - 0.049, ny + 0.035, z + 0.11, 0)
+        box("vtx", "paper", nx - 0.062, ny - 0.03, z + 0.03, nx - 0.048, ny + 0.03, z + 0.10, 0.003)
     shaker = (4.45, y + 0.03, z)
-    lathe("vtx", "label_pulbiber", [(0.0245, 0.012), (0.0245, 0.055)], shaker, 24)
-    lathe("vtx", "sauce_hot", [(0, 0), (0.024, 0), (0.024, 0.07), (0, 0.071)], shaker, 24)
-    lathe("vtx", "chrome", [(0.0255, 0.070), (0.0255, 0.088), (0.02, 0.094), (0, 0.095)], shaker, 24)
+    with prop("shaker", 0.15):
+        lathe("vtx", "label_pulbiber", [(0.0245, 0.012), (0.0245, 0.055)], shaker, 24)
+        lathe("vtx", "sauce_hot", [(0, 0), (0.024, 0), (0.024, 0.07), (0, 0.071)], shaker, 24)
+        lathe("vtx", "chrome", [(0.0255, 0.070), (0.0255, 0.088), (0.02, 0.094), (0, 0.095)], shaker, 24)
     salt = (4.45, y + 0.10, z)
-    lathe("vtx", "ceramic", [(0, 0), (0.021, 0), (0.023, 0.004), (0.017, 0.06)], salt, 24)
-    lathe("vtx", "chrome", [(0.018, 0.06), (0.018, 0.07), (0.011, 0.08), (0, 0.081)], salt, 24)
+    with prop("shaker", 0.12):
+        lathe("vtx", "ceramic", [(0, 0), (0.021, 0), (0.023, 0.004), (0.017, 0.06)], salt, 24)
+        lathe("vtx", "chrome", [(0.018, 0.06), (0.018, 0.07), (0.011, 0.08), (0, 0.081)], salt, 24)
     if messy:
-        open_tray("vtx", "black", x - 0.25, y - 0.17, x + 0.09, y + 0.27, z + 0.001, z + 0.016)
-        ayran_cup((x + 0.03, y - 0.10, z + 0.004), 2.4)
-        shreds("vtx", "red_cabbage", (x - 0.17, y - 0.07, z + 0.006), (0.05, 0.05), 0.001, 9, 0.035, 0.003, 0.002, fill=False)
-        crumpled_napkin((x - 0.18, y - 0.10, z + 0.022), 0.032)
+        with tray(x - 0.25, y - 0.17, x + 0.09, y + 0.27, z + 0.001, z + 0.016):
+            open_tray("vtx", "black", x - 0.25, y - 0.17, x + 0.09, y + 0.27, z + 0.001, z + 0.016)
+            shreds("vtx", "red_cabbage", (x - 0.17, y - 0.07, z + 0.006), (0.05, 0.05), 0.001, 9, 0.035, 0.003, 0.002, fill=False)
+        with prop("cup", 0.03):
+            ayran_cup((x + 0.03, y - 0.10, z + 0.004), 2.4)
+        with prop("napkin", 0.004):
+            crumpled_napkin((x - 0.18, y - 0.10, z + 0.022), 0.032)
     else:
-        crumpled_napkin((x + 0.02, y + 0.20, z + 0.018), 0.026)
-        place("potted_plant_04", (4.42, y + 0.24, z), 40, 0.62)
+        with prop("napkin", 0.004):
+            crumpled_napkin((x + 0.02, y + 0.20, z + 0.018), 0.026)
+        with prop("plant", 0.4):
+            place("potted_plant_04", (4.42, y + 0.24, z), 40, 0.62)
 
 
 def crumpled_napkin(position, r):
@@ -939,8 +973,10 @@ def decoration():
         tube("fix", "white_paint", [(x, 0.08, 0), (x, 0.08, r0 + 0.01)], 0.008, 10)
     block(x0, 0, x1 + 0.08, 0.12)
 
-    place("potted_plant_01", (2.86, -0.03, WINDOW[2]), 100, 0.40)
-    place("potted_plant_04", (2.45, 0.0, WINDOW[2]), 20, 0.9)
+    with prop("plant", 1.5):
+        place("potted_plant_01", (2.86, -0.03, WINDOW[2]), 100, 0.40)
+    with prop("plant", 0.6):
+        place("potted_plant_04", (2.45, 0.0, WINDOW[2]), 20, 0.9)
     place("modern_ceiling_lamp_01", (4.18, 2.05, HEIGHT - 1.185), 0, 1.0)
 
     y, z = 5.55, 1.72
@@ -962,14 +998,17 @@ def socket(x, y, z, normal):
 
 
 def litter():
-    crumpled_napkin((2.56, 6.86, 0.017), 0.024)
-    crumpled_napkin((4.12, 2.62, 0.016), 0.022)
+    with prop("napkin", 0.004):
+        crumpled_napkin((2.56, 6.86, 0.017), 0.024)
+    with prop("napkin", 0.004):
+        crumpled_napkin((4.12, 2.62, 0.016), 0.022)
     shreds("vtx", "red_cabbage", (2.36, 2.05, 0.001), (0.10, 0.22), 0.001, 7, 0.034, 0.003, 0.002, fill=False)
     shreds("vtx", "lettuce", (2.40, 2.75, 0.001), (0.08, 0.20), 0.001, 4, 0.032, 0.010, 0.0012, fill=False)
     shreds("vtx", "fries", (0.92, 3.55, 0.004), (0.10, 0.18), 0.001, 3, 0.062, 0.0085, 0.0085, 0.2, pitch=0.03, fill=False)
     shreds("vtx", "onion", (1.12, 2.35, 0.001), (0.16, 0.45), 0.001, 8, 0.036, 0.003, 0.002, fill=False)
     shreds("vtx", "red_cabbage", (2.05, 0.95, 0.923), (0.07, 0.10), 0.001, 6, 0.028, 0.003, 0.002, fill=False)
-    cylinder("vtx", "tin", (3.42, 3.30, 0.0), 0.0145, 0.005, 18)
+    with prop("cap", 0.003):
+        cylinder("vtx", "tin", (3.42, 3.30, 0.0), 0.0145, 0.005, 18)
     receipt = grid_quad("vtx", "paper", (0, 0, 0), (1, 0, 0), (0, 1, 0), 0.058, 0.125, 0.009)
     for vertex in receipt.data.vertices:
         vertex.co.z = 0.003 + 1.9 * (vertex.co.y - 0.055) ** 2 + 0.002 * math.sin(vertex.co.x * 90)

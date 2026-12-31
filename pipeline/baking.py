@@ -67,6 +67,17 @@ def join(name):
     return merged
 
 
+def bake_bare(images, samples):
+    """Light maps of the room as it would be without anything that can be picked up."""
+    loose = [obj for obj in bpy.data.objects if obj.get("loose") and not obj.hide_render]
+    for obj in loose:
+        obj.hide_render = True
+    for obj, name, size in images:
+        bake_image(obj, f"light_{name}_bare", size, size, samples)
+    for obj in loose:
+        obj.hide_render = False
+
+
 def lightmap_uv(obj):
     layer = obj.data.uv_layers.new(name="Lightmap")
     obj.data.uv_layers.active = layer
@@ -205,7 +216,7 @@ def export(filename, objects=None):
         select(objects)
     bpy.ops.export_scene.gltf(filepath=str(OUT / filename), export_format="GLB", export_yup=True, export_apply=False,
                               use_selection=bool(objects), export_vertex_color="ACTIVE", export_all_vertex_colors=False,
-                              export_animations=False, export_tangents=False, export_image_format="AUTO")
+                              export_animations=False, export_attributes=True, export_tangents=False, export_image_format="AUTO")
     log("exported", filename, f"{(OUT / filename).stat().st_size / 1e6:.0f} MB")
 
 
@@ -215,10 +226,19 @@ def show_material_uv(objects):
         obj.data.uv_layers["UVMap"].active_render = True
 
 
-def bake_room(name, solid, small, unlit):
+def write_props(name, first=0):
+    """The things that can be picked up, in the order of the numbers their points carry."""
+    (OUT / f"props_{name}.json").write_text(json.dumps({"first": first + 1, "props": kit.props[first:]}, separators=(",", ":")))
+
+
+def bake_room(name, solid, small, unlit, first):
     """A side room: one light-mapped shell, objects lit per vertex, and parts that need no light."""
-    shell, small, unlit = join(solid), [join(group) for group in small], [join(group) for group in unlit]
+    write_props(name, first)
+    shell = join(solid)
     lightmap_uv(shell)
+    with MatteMetals():
+        bake_bare([(shell, name, 1024)], 192)
+    small, unlit = [join(group) for group in small], [join(group) for group in unlit]
     with MatteMetals():
         bake_image(shell, f"light_{name}", 2048, 2048, 192)
         for part in small:

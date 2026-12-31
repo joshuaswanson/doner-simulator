@@ -118,9 +118,9 @@ def panel(group, material, corners, uvs, matrix, steps=4):
     return add(group, make_mesh(vertices, faces, [coords[k] for f in faces for k in f]), material)
 
 
-def slab(material, size, matrix, bevel=0.0015):
+def slab(material, size, matrix, bevel=0.0015, group=SOLID):
     w, d, h = size
-    part = box(SOLID, material, -w / 2, -d / 2, 0, w / 2, d / 2, h, bevel)
+    part = box(group, material, -w / 2, -d / 2, 0, w / 2, d / 2, h, bevel)
     part.data.transform(matrix)
     return part
 
@@ -130,21 +130,22 @@ def carton(name, size, position, turn=0, tilt=None, opened=False):
     matrix = moved(position, turn, tilt)
     print_name = f"br_{name}"
     x, y = w / 2, d / 2
-    for p, q in (((-x, -y), (x, -y)), ((x, -y), (x, y)), ((x, y), (-x, y)), ((-x, y), (-x, -y))):
-        panel(SOLID, print_name, [(*p, 0), (*q, 0), (*q, h), (*p, h)], (0, 0, 1, 1), matrix, 2)
-        if opened:
-            inner = 0.006
-            shrink = lambda s: (s[0] - math.copysign(inner, s[0]), s[1] - math.copysign(inner, s[1]))
-            panel(SOLID, "cardboard", [(*shrink(q), 0.01), (*shrink(p), 0.01), (*shrink(p), h), (*shrink(q), h)], (0, 0, 1, 1), matrix, 2)
-    if not opened:
-        panel(SOLID, "cardboard", [(-x, -y, h), (x, -y, h), (x, y, h), (-x, y, h)], (0, 0, w / 0.4, d / 0.4), matrix, 2)
-        panel(SOLID, "br_wood", [(-x, -0.025, h + 0.0006), (x, -0.025, h + 0.0006), (x, 0.025, h + 0.0006), (-x, 0.025, h + 0.0006)], (0, 0, 1, 1), matrix, 1)
-        return
-    panel(SOLID, "cardboard", [(-x, -y, 0.01), (x, -y, 0.01), (x, y, 0.01), (-x, y, 0.01)], (0, 0, 1, 1), matrix, 2)
-    for side, (length, reach, angle) in enumerate(((w, d / 2, 62), (d, w / 3, 38), (w, d / 2, 74), (d, w / 3, 55))):
-        turned = Matrix.Rotation(side * math.pi / 2, 4, "Z")
-        out = y if side % 2 == 0 else x
-        slab("cardboard", (length * 0.99, reach, 0.004), matrix @ turned @ Matrix.Translation((0, -out, h)) @ Matrix.Rotation(math.radians(angle), 4, "X") @ Matrix.Translation((0, -reach / 2, 0)))
+    with prop("carton", 0.5 if opened else round(w * d * h * 60, 1), tub(x, y, h, 0.008) if opened else [((-x, -y, 0), (x, y, h))], matrix):
+        for p, q in (((-x, -y), (x, -y)), ((x, -y), (x, y)), ((x, y), (-x, y)), ((-x, y), (-x, -y))):
+            panel(SMALL, print_name, [(*p, 0), (*q, 0), (*q, h), (*p, h)], (0, 0, 1, 1), matrix, 8)
+            if opened:
+                inner = 0.006
+                shrink = lambda s: (s[0] - math.copysign(inner, s[0]), s[1] - math.copysign(inner, s[1]))
+                panel(SMALL, "cardboard", [(*shrink(q), 0.01), (*shrink(p), 0.01), (*shrink(p), h), (*shrink(q), h)], (0, 0, 1, 1), matrix, 8)
+        if not opened:
+            panel(SMALL, "cardboard", [(-x, -y, h), (x, -y, h), (x, y, h), (-x, y, h)], (0, 0, w / 0.4, d / 0.4), matrix, 8)
+            panel(SMALL, "br_wood", [(-x, -0.025, h + 0.0006), (x, -0.025, h + 0.0006), (x, 0.025, h + 0.0006), (-x, 0.025, h + 0.0006)], (0, 0, 1, 1), matrix, 1)
+            return
+        panel(SMALL, "cardboard", [(-x, -y, 0.01), (x, -y, 0.01), (x, y, 0.01), (-x, y, 0.01)], (0, 0, 1, 1), matrix, 8)
+        for side, (length, reach, angle) in enumerate(((w, d / 2, 62), (d, w / 3, 38), (w, d / 2, 74), (d, w / 3, 55))):
+            turned = Matrix.Rotation(side * math.pi / 2, 4, "Z")
+            out = y if side % 2 == 0 else x
+            slab("cardboard", (length * 0.99, reach, 0.004), matrix @ turned @ Matrix.Translation((0, -out, h)) @ Matrix.Rotation(math.radians(angle), 4, "X") @ Matrix.Translation((0, -reach / 2, 0)), group=SMALL)
 
 
 def lie(points, z, steps):
@@ -239,31 +240,33 @@ def paper_pile(position, count, turn, tops, seed=0):
 
 
 def pail(position, turn=0, lid=True):
-    lathe(SMALL, "br_pail", [(0.112, 0.012), (0.126, 0.235)], position, 40).data.transform(Matrix.Translation(Vector(position)) @ Matrix.Rotation(math.radians(turn), 4, "Z") @ Matrix.Translation(-Vector(position)))
-    lathe(SMALL, "white_plastic", [(0, 0.002), (0.108, 0.002), (0.112, 0.012)], position, 40)
-    top = [(0.126, 0.235), (0.133, 0.236), (0.133, 0.252), (0.128, 0.256)]
-    lathe(SMALL, "white_plastic", top + ([(0.118, 0.250), (0, 0.250)] if lid else [(0.122, 0.252), (0.110, 0.03), (0, 0.03)]), position, 40)
-    x, y, z = position
-    a = math.radians(turn + 90)
-    tube(SMALL, "tin", [(x + 0.135 * math.cos(t) * math.cos(a), y + 0.135 * math.cos(t) * math.sin(a) - 0.0, z + 0.225 - 0.10 * math.sin(t)) for t in np.linspace(0, math.pi, 15)], 0.002, 6)
+    with prop("pail", 2):
+        lathe(SMALL, "br_pail", [(0.112, 0.012), (0.126, 0.235)], position, 40).data.transform(Matrix.Translation(Vector(position)) @ Matrix.Rotation(math.radians(turn), 4, "Z") @ Matrix.Translation(-Vector(position)))
+        lathe(SMALL, "white_plastic", [(0, 0.002), (0.108, 0.002), (0.112, 0.012)], position, 40)
+        top = [(0.126, 0.235), (0.133, 0.236), (0.133, 0.252), (0.128, 0.256)]
+        lathe(SMALL, "white_plastic", top + ([(0.118, 0.250), (0, 0.250)] if lid else [(0.122, 0.252), (0.110, 0.03), (0, 0.03)]), position, 40)
+        x, y, z = position
+        a = math.radians(turn + 90)
+        tube(SMALL, "tin", [(x + 0.135 * math.cos(t) * math.cos(a), y + 0.135 * math.cos(t) * math.sin(a) - 0.0, z + 0.225 - 0.10 * math.sin(t)) for t in np.linspace(0, math.pi, 15)], 0.002, 6)
 
 
 def oil_tin(position, turn=0):
-    matrix = moved(position, turn)
-    w, d, h = 0.118, 0.118, 0.34
-    for k in range(4):
-        side = matrix @ Matrix.Rotation(k * math.pi / 2, 4, "Z")
-        if k % 2 == 0:
-            panel(SMALL, "br_oil", [(-w, -d, 0.012), (w, -d, 0.012), (w, -d, h), (-w, -d, h)], (0, 0, 1, 1), side)
-        else:
-            panel(SMALL, "yellow", [(-w, -d, 0.012), (w, -d, 0.012), (w, -d, h), (-w, -d, h)], (0, 0, 1, 1), side)
-    for z0, z1 in ((0, 0.014), (h - 0.004, h + 0.008)):
-        rim = box(SMALL, "tin", -w - 0.003, -d - 0.003, z0, w + 0.003, d + 0.003, z1, 0.003)
-        rim.data.transform(matrix)
-    cap = cylinder(SMALL, "red_paint", (w * 0.55, d * 0.55, h + 0.008), 0.024, 0.022, 20)
-    handle = tube(SMALL, "tin", rounded_path([(-0.06, 0, h), (-0.06, 0, h + 0.045), (0.05, 0, h + 0.045), (0.05, 0, h)], 0.02), 0.005, 8)
-    for part in (cap, handle):
-        part.data.transform(matrix)
+    with prop("tin", 4):
+        matrix = moved(position, turn)
+        w, d, h = 0.118, 0.118, 0.34
+        for k in range(4):
+            side = matrix @ Matrix.Rotation(k * math.pi / 2, 4, "Z")
+            if k % 2 == 0:
+                panel(SMALL, "br_oil", [(-w, -d, 0.012), (w, -d, 0.012), (w, -d, h), (-w, -d, h)], (0, 0, 1, 1), side)
+            else:
+                panel(SMALL, "yellow", [(-w, -d, 0.012), (w, -d, 0.012), (w, -d, h), (-w, -d, h)], (0, 0, 1, 1), side)
+        for z0, z1 in ((0, 0.014), (h - 0.004, h + 0.008)):
+            rim = box(SMALL, "tin", -w - 0.003, -d - 0.003, z0, w + 0.003, d + 0.003, z1, 0.003)
+            rim.data.transform(matrix)
+        cap = cylinder(SMALL, "red_paint", (w * 0.55, d * 0.55, h + 0.008), 0.024, 0.022, 20)
+        handle = tube(SMALL, "tin", rounded_path([(-0.06, 0, h), (-0.06, 0, h + 0.045), (0.05, 0, h + 0.045), (0.05, 0, h)], 0.02), 0.005, 8)
+        for part in (cap, handle):
+            part.data.transform(matrix)
 
 
 def shell():
@@ -351,8 +354,10 @@ def rack():
         box(SOLID, "br_metal", x0, y0, z - 0.03, x1, y1, z, 0.003)
     middle = (x0 + x1) / 2
     for i, (y, z, turn) in enumerate(((5.03, 0.19, 93), (5.06, 0.32, 86))):
-        soft_box("br_sack_flour", (0.40, 0.13, 0.52), (middle + 0.01, y, z), turn, (-90, "X"), 0.055, 0.02, 0.006, True, seed=i, pinch=0.45)
-    soft_box("br_sack_onion", (0.36, 0.26, 0.42), (middle + 0.02, 5.58, 0.33), 78, None, 0.12, 0.02, 0.012, True, seed=5)
+        with prop("sack", 8):
+            soft_box("br_sack_flour", (0.40, 0.13, 0.52), (middle + 0.01, y, z), turn, (-90, "X"), 0.055, 0.02, 0.006, True, seed=i, pinch=0.45)
+    with prop("sack", 8):
+        soft_box("br_sack_onion", (0.36, 0.26, 0.42), (middle + 0.02, 5.58, 0.33), 78, None, 0.12, 0.02, 0.012, True, seed=5)
     for i, y in enumerate((4.92, 5.19)):
         pail((middle + 0.04, y, levels[1]), 90 + i * 25)
     pail((middle + 0.03, 4.95, levels[1] + 0.252), 70)
@@ -368,18 +373,22 @@ def rack():
         shop.takeaway_boxes((middle + 0.05, 5.05, levels[3]), 4)
         for i in range(3):
             shop.paper_roll((middle + 0.09, 5.22 + i * 0.125, levels[3]))
-    place("cardboard_box_01", (middle, 5.68, levels[3]), 84, 0.72, SMALL)
+    with prop("carton", 2):
+        place("cardboard_box_01", (middle, 5.68, levels[3]), 84, 0.72, SMALL)
     carton("box_chips", (0.38, 0.34, 0.24), (middle, 5.05, levels[4]), 78)
-    place("plastic_crate_01", (middle, 5.58, levels[4]), 8, 1.0, SMALL)
+    crate("plastic_crate_01", (middle, 5.58, levels[4]), 8, 1.0, SMALL)
 
 
 def corner_stack():
     carton("box_spit", (0.50, 0.44, 0.40), (-2.99, 6.40, 0), 4)
     carton("box_spit", (0.50, 0.44, 0.40), (-2.97, 6.38, 0.401), -7)
     carton("box_chips", (0.46, 0.40, 0.33), (-3.00, 6.40, 0.802), 11)
-    place("cardboard_box_01", (-2.96, 6.39, 1.133), 80, 0.8, SMALL)
-    place("trashbag", (-2.60, 5.62, 0), 30, 0.86, SMALL)
-    place("trashbag", (-2.86, 6.02, 0), 190, 0.62, SMALL)
+    with prop("carton", 2):
+        place("cardboard_box_01", (-2.96, 6.39, 1.133), 80, 0.8, SMALL)
+    with prop("bag", 2.5):
+        place("trashbag", (-2.60, 5.62, 0), 30, 0.86, SMALL)
+    with prop("bag", 1.5):
+        place("trashbag", (-2.86, 6.02, 0), 190, 0.62, SMALL)
 
 
 def sofa():
@@ -395,14 +404,16 @@ def sofa():
         soft_box("br_cord", (wide - 0.006, 0.56, 0.17), (x, y0 + 0.27, 0.375 + sink), lean, None, 0.055, 0.028, 0.004, seed=seed)
         soft_box("br_cord", (wide - 0.01, 0.20, 0.50), (x, y1 - 0.13, 0.66 + sink), 0, (-12 - side, "X"), 0.075, 0.035, 0.005, seed=seed + 4)
     drape(x1 - 0.86, x1 - 0.22, y0, y1)
-    soft_box("br_plaid", (0.42, 0.15, 0.40), (x0 + 0.42, y1 - 0.34, 0.66), 14, (-28, "X"), 0.06, 0.045, 0.004, seed=11, pinch=0.2)
+    with prop("cushion", 0.5):
+        soft_box("br_plaid", (0.42, 0.15, 0.40), (x0 + 0.42, y1 - 0.34, 0.66), 14, (-28, "X"), 0.06, 0.045, 0.004, seed=11, pinch=0.2)
     carton("box_foil", (0.34, 0.28, 0.22), (x1 - 0.42, y0 + 0.22, 0.478), 18, (3, "Y"), True)
     for i in range(4):
         with adopted():
             shop.paper_roll((x1 - 0.50 + 0.12 * (i % 2), y0 + 0.17 + 0.12 * (i // 2), 0.49))
     sheet("br_news", 0.29, 0.40, (x0 + 0.62, y0 + 0.05, 0.485), 24, 0.015, seed=3)
     sheet("br_news", 0.29, 0.40, (x0 + 0.67, y0 + 0.03, 0.485), -8, 0.015, seed=4)
-    takeaway((x0 + 0.92, y0 + 0.17, 0.472), 20)
+    with prop("foam", 0.05):
+        takeaway((x0 + 0.92, y0 + 0.17, 0.472), 20)
 
 
 def drape(x0, x1, y0, y1):
@@ -474,20 +485,25 @@ def desk():
     sheet("br_receipt", 0.08, 0.20, (-1.99, 4.60, DESK_TOP + 0.03), 40, 0.012, seed=32)
     sheet("br_receipt", 0.08, 0.20, (-1.665, 4.575, DESK_TOP), 105, 0.012, seed=33)
     calculator((-1.80, 4.46, top_of(-1.80, 4.46, 0.075, DESK_TOP)), -14)
-    ashtray((-1.61, 4.41, DESK_TOP))
+    with prop("ashtray", 0.2):
+        ashtray((-1.61, 4.41, DESK_TOP))
     for x, y, r in ((-1.505, 4.60, 0.036), (-2.31, 4.55, 0.032), (-1.52, 4.27, 0.036)):
         mug((x, y, DESK_TOP), r)
     with adopted():
-        shop.drinks_can("can_cola", (-1.635, 4.262, DESK_TOP), 30)
-        shop.ayran_cup((-2.36, 4.41, DESK_TOP), 200)
-        wc.crumple((-1.99, 4.42, top_of(-1.99, 4.42, 0.04, DESK_TOP) + 0.040), 0.032)
-    for i in range(7):
-        a = TAU * i / 7
-        tube(SMALL, ("br_blue", "red_paint", "black", "yellow")[i % 4], [(-1.655, 4.06, DESK_TOP + 0.01), (-1.655 + 0.028 * math.cos(a), 4.06 + 0.028 * math.sin(a), DESK_TOP + 0.15)], 0.0038, 8)
-    lathe(SMALL, "br_metal", [(0, 0.002), (0.034, 0.002), (0.036, 0.09), (0.033, 0.09), (0.032, 0.01), (0, 0.01)], (-1.655, 4.06, DESK_TOP), 24)
+        with prop("can", 0.35):
+            shop.drinks_can("can_cola", (-1.635, 4.262, DESK_TOP), 30)
+        with prop("cup", 0.03):
+            shop.ayran_cup((-2.36, 4.41, DESK_TOP), 200)
+        with prop("napkin", 0.004):
+            wc.crumple((-1.99, 4.42, top_of(-1.99, 4.42, 0.04, DESK_TOP) + 0.040), 0.032)
+    with prop("pens", 0.15):
+        for i in range(7):
+            a = TAU * i / 7
+            tube(SMALL, ("br_blue", "red_paint", "black", "yellow")[i % 4], [(-1.655, 4.06, DESK_TOP + 0.01), (-1.655 + 0.028 * math.cos(a), 4.06 + 0.028 * math.sin(a), DESK_TOP + 0.15)], 0.0038, 8)
+        lathe(SMALL, "br_metal", [(0, 0.002), (0.034, 0.002), (0.036, 0.09), (0.033, 0.09), (0.032, 0.01), (0, 0.01)], (-1.655, 4.06, DESK_TOP), 24)
     desk_lamp()
-    place("dining_chair_02", (*CHAIR, 0), 24, 1.0, SMALL)
-    jacket()
+    with chair((*CHAIR, 0), 24, SMALL):
+        jacket()
 
 
 def monitor(matrix):
@@ -522,13 +538,14 @@ def desk_lamp():
 
 
 def calculator(position, turn):
-    matrix = moved(position, turn)
-    parts = [box(SMALL, "black", -0.045, -0.07, 0, 0.045, 0.07, 0.016, 0.003), box(SMALL, "br_ash", -0.036, 0.035, 0.016, 0.036, 0.058, 0.017, 0)]
-    for i in range(4):
-        for j in range(5):
-            parts.append(box(SMALL, "red_paint" if (i, j) == (0, 4) else "white_plastic", -0.036 + i * 0.019, -0.060 + j * 0.018, 0.016, -0.021 + i * 0.019, -0.047 + j * 0.018, 0.019, 0.0008))
-    for part in parts:
-        part.data.transform(matrix)
+    with prop("terminal", 0.12):
+        matrix = moved(position, turn)
+        parts = [box(SMALL, "black", -0.045, -0.07, 0, 0.045, 0.07, 0.016, 0.003), box(SMALL, "br_ash", -0.036, 0.035, 0.016, 0.036, 0.058, 0.017, 0)]
+        for i in range(4):
+            for j in range(5):
+                parts.append(box(SMALL, "red_paint" if (i, j) == (0, 4) else "white_plastic", -0.036 + i * 0.019, -0.060 + j * 0.018, 0.016, -0.021 + i * 0.019, -0.047 + j * 0.018, 0.019, 0.0008))
+        for part in parts:
+            part.data.transform(matrix)
 
 
 def ashtray(position):
@@ -545,10 +562,11 @@ def ashtray(position):
 
 
 def mug(position, r):
-    lathe(SMALL, "ceramic", [(0, 0.001), (r * 0.9, 0.001), (r, 0.006), (r, 0.088), (r - 0.004, 0.088), (r - 0.005, 0.03)], position, 28)
-    lathe(SMALL, "tea", [(r - 0.004, 0.034), (0, 0.034)], position, 28)
-    x, y, z = position
-    tube(SMALL, "ceramic", [(x + r + 0.022 * math.sin(t), y, z + 0.046 + 0.026 * math.cos(t)) for t in np.linspace(0.1, math.pi - 0.1, 12)], 0.0045, 8)
+    with prop("mug", 0.3):
+        lathe(SMALL, "ceramic", [(0, 0.001), (r * 0.9, 0.001), (r, 0.006), (r, 0.088), (r - 0.004, 0.088), (r - 0.005, 0.03)], position, 28)
+        lathe(SMALL, "tea", [(r - 0.004, 0.034), (0, 0.034)], position, 28)
+        x, y, z = position
+        tube(SMALL, "ceramic", [(x + r + 0.022 * math.sin(t), y, z + 0.046 + 0.026 * math.cos(t)) for t in np.linspace(0.1, math.pi - 0.1, 12)], 0.0045, 8)
 
 
 def backrest(z):
@@ -646,14 +664,15 @@ def desk_wall():
 
 
 def binder(position, wide, label, lean):
-    x, y, z = position
-    colours = ("anthracite", "br_blue", "red_paint", "anthracite", "br_metal", "yellow", "anthracite", "br_metal")
-    parts = [box(SMALL, colours[label], -wide / 2, 0, 0, wide / 2, 0.285, 0.318, 0.002), box(SMALL, "paper", -wide / 2 + 0.004, 0.004, 0.012, wide / 2 - 0.004, 0.27, 0.3183, 0)]
-    parts.append(panel(SMALL, "br_spines", [(wide / 2, 0.2856, 0), (-wide / 2, 0.2856, 0), (-wide / 2, 0.2856, 0.318), (wide / 2, 0.2856, 0.318)], (label / 8, 0, (label + 1) / 8, 1), Matrix.Identity(4)))
-    pivot = Matrix.Translation((wide / 2, 0, 0)) if lean < 90 else Matrix.Translation((0, 0, wide / 2))
-    turn = pivot @ Matrix.Rotation(math.radians(lean), 4, "Y") @ (Matrix.Translation((-wide / 2, 0, 0)) if lean < 90 else Matrix.Translation((0, 0, -0.159)))
-    for part in parts:
-        part.data.transform(Matrix.Translation((x, y, z)) @ turn)
+    with prop("binder", 0.9):
+        x, y, z = position
+        colours = ("anthracite", "br_blue", "red_paint", "anthracite", "br_metal", "yellow", "anthracite", "br_metal")
+        parts = [box(SMALL, colours[label], -wide / 2, 0, 0, wide / 2, 0.285, 0.318, 0.002), box(SMALL, "paper", -wide / 2 + 0.004, 0.004, 0.012, wide / 2 - 0.004, 0.27, 0.3183, 0)]
+        parts.append(panel(SMALL, "br_spines", [(wide / 2, 0.2856, 0), (-wide / 2, 0.2856, 0), (-wide / 2, 0.2856, 0.318), (wide / 2, 0.2856, 0.318)], (label / 8, 0, (label + 1) / 8, 1), Matrix.Identity(4)))
+        pivot = Matrix.Translation((wide / 2, 0, 0)) if lean < 90 else Matrix.Translation((0, 0, wide / 2))
+        turn = pivot @ Matrix.Rotation(math.radians(lean), 4, "Y") @ (Matrix.Translation((-wide / 2, 0, 0)) if lean < 90 else Matrix.Translation((0, 0, -0.159)))
+        for part in parts:
+            part.data.transform(Matrix.Translation((x, y, z)) @ turn)
 
 
 def freezer():
@@ -669,25 +688,28 @@ def freezer():
     sign(SOLID, "br_box_spit", (x0 - 0.002, 5.26, 0.60), (-1, 0, 0), 0.26, 0.18, turn=-6)
     carton("box_spit", (0.46, 0.40, 0.34), (-0.42, 4.66, top), 84)
     carton("box_napkins", (0.40, 0.34, 0.26), (-0.40, 4.68, top + 0.341), 101)
-    pail((-0.62, 5.03, top), 180, False)
-    for dx, dy in ((0.02, 0.01), (-0.03, 0.03), (0.03, -0.04)):
-        tube(SMALL, "chrome", [(-0.62 + dx, 5.03 + dy, top + 0.04), (-0.62 + dx * 3.2, 5.03 + dy * 2.6, top + 0.42)], 0.005, 8)
+    with prop("pail", 1):
+        pail((-0.62, 5.03, top), 180, False)
+        for dx, dy in ((0.02, 0.01), (-0.03, 0.03), (0.03, -0.04)):
+            tube(SMALL, "chrome", [(-0.62 + dx, 5.03 + dy, top + 0.04), (-0.62 + dx * 3.2, 5.03 + dy * 2.6, top + 0.42)], 0.005, 8)
     sheet("br_news", 0.22, 0.30, (-0.32, 5.04, top), 90, 0.015, seed=40)
     tray = (-0.47, 5.34, top)
-    lathe(SMALL, "chrome", [(0, 0.004), (0.15, 0.004), (0.162, 0.018), (0.165, 0.017), (0.153, 0.0), (0, 0.0)], tray, 48)
+    with prop("tray", 0.5, [((-0.13, -0.13, 0), (0.13, 0.13, 0.0045))], Matrix.Translation(tray)):
+        lathe(SMALL, "chrome", [(0, 0.004), (0.15, 0.004), (0.162, 0.018), (0.165, 0.017), (0.153, 0.0), (0, 0.0)], tray, 48)
     teapot((tray[0] + 0.03, tray[1] + 0.02, top + 0.005))
     for dx, dy in ((-0.10, -0.06), (-0.10, 0.05), (-0.02, -0.11)):
         mug((tray[0] + dx, tray[1] + dy, top + 0.005), 0.030)
 
 
 def teapot(position):
-    x, y, z = position
-    lathe(SMALL, "chrome", [(0, 0), (0.066, 0), (0.082, 0.02), (0.084, 0.055), (0.066, 0.092), (0.054, 0.100)], position, 40)
-    lathe(SMALL, "chrome", [(0.050, 0.100), (0.060, 0.112), (0.063, 0.138), (0.050, 0.168), (0.040, 0.174), (0.022, 0.184), (0.004, 0.188)], position, 40)
-    lathe(SMALL, "black", [(0.004, 0.186), (0.012, 0.194), (0.010, 0.206), (0, 0.209)], position, 20)
-    for z0, reach in ((0.035, 0.080), (0.125, 0.060)):
-        tube(SMALL, "chrome", rounded_path([(x, y - reach + 0.006, z + z0), (x, y - reach - 0.035, z + z0 + 0.02), (x, y - reach - 0.050, z + z0 + 0.055)], 0.015), 0.007, 10)
-        tube(SMALL, "black", rounded_path([(x, y + reach - 0.01, z + z0 + 0.038), (x, y + reach + 0.045, z + z0 + 0.045), (x, y + reach + 0.045, z + z0 - 0.015)], 0.015), 0.007, 10)
+    with prop("teapot", 1.1):
+        x, y, z = position
+        lathe(SMALL, "chrome", [(0, 0), (0.066, 0), (0.082, 0.02), (0.084, 0.055), (0.066, 0.092), (0.054, 0.100)], position, 40)
+        lathe(SMALL, "chrome", [(0.050, 0.100), (0.060, 0.112), (0.063, 0.138), (0.050, 0.168), (0.040, 0.174), (0.022, 0.184), (0.004, 0.188)], position, 40)
+        lathe(SMALL, "black", [(0.004, 0.186), (0.012, 0.194), (0.010, 0.206), (0, 0.209)], position, 20)
+        for z0, reach in ((0.035, 0.080), (0.125, 0.060)):
+            tube(SMALL, "chrome", rounded_path([(x, y - reach + 0.006, z + z0), (x, y - reach - 0.035, z + z0 + 0.02), (x, y - reach - 0.050, z + z0 + 0.055)], 0.015), 0.007, 10)
+            tube(SMALL, "black", rounded_path([(x, y + reach - 0.01, z + z0 + 0.038), (x, y + reach + 0.045, z + z0 + 0.045), (x, y + reach + 0.045, z + z0 - 0.015)], 0.015), 0.007, 10)
 
 
 def freezer_wall():
@@ -715,28 +737,31 @@ def freezer_wall():
 
 def cleaning_corner():
     for k, turn in enumerate((3, -6, 8)):
-        place("plastic_crate_02", (-0.42, 4.17, k * 0.236), turn, 0.92, SMALL)
+        crate("plastic_crate_02", (-0.42, 4.17, k * 0.236), turn, 0.92, SMALL)
     for i in range(5):
         with adopted():
-            shop.drinks_can(("can_cola", "can_orange", "can_zitrone")[i % 3], (-0.58 + i * 0.075, 4.15 + 0.05 * (i % 2), 0.500), i * 50)
+            with prop("can", 0.03):
+                shop.drinks_can(("can_cola", "can_orange", "can_zitrone")[i % 3], (-0.58 + i * 0.075, 4.15 + 0.05 * (i % 2), 0.500), i * 50)
     x, y = -0.98, 4.20
-    lathe(SMALL, "br_blue", [(0, 0.002), (0.125, 0.002), (0.132, 0.01), (0.160, 0.27), (0.168, 0.275), (0.166, 0.285), (0.155, 0.283), (0.128, 0.02), (0, 0.02)], (x, y, 0), 40)
-    lathe(SMALL, "br_ash", [(0.146, 0.17), (0, 0.17)], (x, y, 0), 32)
-    tube(SMALL, "br_wood", [(x + 0.02, y + 0.02, 0.10), (x + 0.10, Y0 + 0.03, 1.42)], 0.012, 12)
     local = np.random.default_rng(3)
-    for i in range(46):
-        a, r = local.uniform(0, TAU), local.uniform(0.03, 0.10)
-        over = i % 5 == 0
-        points = [(x + 0.02, y + 0.02, 0.33), (x + 0.02 + r * 0.7 * math.cos(a), y + 0.02 + r * 0.7 * math.sin(a), 0.29)]
-        points += [(x + 0.185 * math.cos(a), y + 0.185 * math.sin(a), 0.27), (x + 0.195 * math.cos(a), y + 0.195 * math.sin(a), 0.12)] if over else [(x + r * math.cos(a), y + r * math.sin(a), 0.16)]
-        tube(SMALL, "br_mop", rounded_path(points, 0.03, 4), 0.006, 6)
+    with prop("bucket", 3):
+        lathe(SMALL, "br_blue", [(0, 0.002), (0.125, 0.002), (0.132, 0.01), (0.160, 0.27), (0.168, 0.275), (0.166, 0.285), (0.155, 0.283), (0.128, 0.02), (0, 0.02)], (x, y, 0), 40)
+        lathe(SMALL, "br_ash", [(0.146, 0.17), (0, 0.17)], (x, y, 0), 32)
+        tube(SMALL, "br_wood", [(x + 0.02, y + 0.02, 0.10), (x + 0.10, Y0 + 0.03, 1.42)], 0.012, 12)
+        for i in range(46):
+            a, r = local.uniform(0, TAU), local.uniform(0.03, 0.10)
+            over = i % 5 == 0
+            points = [(x + 0.02, y + 0.02, 0.33), (x + 0.02 + r * 0.7 * math.cos(a), y + 0.02 + r * 0.7 * math.sin(a), 0.29)]
+            points += [(x + 0.185 * math.cos(a), y + 0.185 * math.sin(a), 0.27), (x + 0.195 * math.cos(a), y + 0.195 * math.sin(a), 0.12)] if over else [(x + r * math.cos(a), y + r * math.sin(a), 0.16)]
+            tube(SMALL, "br_mop", rounded_path(points, 0.03, 4), 0.006, 6)
     bx, by = -1.28, 4.06
-    box(SMALL, "red_paint", bx - 0.15, by - 0.03, 0.055, bx + 0.15, by + 0.03, 0.085, 0.006)
-    for i in range(26):
-        for j in range(4):
-            a, b = bx - 0.143 + i * 0.0114, by - 0.023 + j * 0.015
-            tube(SMALL, "black", [(a, b, 0.06), (a + local.normal(0, 0.006), b + local.normal(0, 0.006), 0.002)], 0.0026, 5)
-    tube(SMALL, "br_wood", [(bx, by, 0.08), (bx + 0.02, Y0 + 0.025, 1.36)], 0.012, 12)
+    with prop("broom", 0.7):
+        box(SMALL, "red_paint", bx - 0.15, by - 0.03, 0.055, bx + 0.15, by + 0.03, 0.085, 0.006)
+        for i in range(26):
+            for j in range(4):
+                a, b = bx - 0.143 + i * 0.0114, by - 0.023 + j * 0.015
+                tube(SMALL, "black", [(a, b, 0.06), (a + local.normal(0, 0.006), b + local.normal(0, 0.006), 0.002)], 0.0026, 5)
+        tube(SMALL, "br_wood", [(bx, by, 0.08), (bx + 0.02, Y0 + 0.025, 1.36)], 0.012, 12)
 
 
 def sofa_wall():
@@ -776,7 +801,8 @@ def floor_mess():
         sheet(f"br_{name}", w, h, (x, y, 0), turn, 0.015, seed=50 + i)
     with adopted():
         for x, y, r in ((-2.42, 5.06, 0.036), (-1.50, 4.80, 0.030), (-0.93, 5.55, 0.034), (-2.05, 5.72, 0.036), (-1.38, 4.62, 0.034), (-0.90, 6.35, 0.026), (-2.24, 5.52, 0.030)):
-            wc.crumple((x, y, top_of(x, y, r, 0) + r * 1.05), r)
+            with prop("napkin", 0.004):
+                wc.crumple((x, y, top_of(x, y, r, 0) + r * 1.05), r)
     carton("box_napkins", (0.42, 0.36, 0.28), (-1.12, 4.72, 0.185), 38, (92, "X"), True)
     local = np.random.default_rng(21)
     for i in range(22):
@@ -786,12 +812,15 @@ def floor_mess():
     for x, y, turn, name in ((-1.86, 5.44, 0.4, "cola"), (-0.96, 5.72, 2.1, "orange"), (-2.18, 5.62, 4.4, "eistee")):
         with adopted():
             first = len(kit.groups["vtx"])
-            shop.drinks_can(f"can_{name}", (0, 0, 0), turn)
+            with prop("can", 0.03):
+                shop.drinks_can(f"can_{name}", (0, 0, 0), turn)
             for part in kit.groups["vtx"][first:]:
                 part.data.transform(moved((x, y, 0.034), turn * 50, (90, "X")))
-    place("plastic_bottle_gallon", (-2.44, 5.36, 0.065), 60, 0.85, SMALL, (90, "X"))
+    with prop("jug", 0.2):
+        place("plastic_bottle_gallon", (-2.44, 5.36, 0.065), 60, 0.85, SMALL, (90, "X"))
     for x, y in ((-0.70, 5.90), (-1.02, 5.92), (-1.70, 5.18)):
-        place("yellow_onion", (x, y, 0.004), rng.uniform(0, 360), 1.0, SMALL, (70, "X"))
+        with prop("onion", 0.15):
+            place("yellow_onion", (x, y, 0.004), rng.uniform(0, 360), 1.0, SMALL, (70, "X"))
     strip = (-2.44, 4.86, 0)
     box(SMALL, "white_plastic", strip[0] - 0.15, strip[1] - 0.028, 0.001, strip[0] + 0.15, strip[1] + 0.028, 0.040, 0.005, rotate=(18, "Z"))
     cable = [(X0 + 0.02, 4.42, 0.30), (X0 + 0.05, 4.44, 0.01), (-2.98, 4.72, 0.008), (-2.80, 4.62, 0.008), (-2.74, 4.84, 0.008), (-2.59, 4.82, 0.012)]
@@ -810,11 +839,6 @@ def footprint():
     block(*DESK)
     block(*RACK)
     block(*SOFA)
-    block(X0, RACK[3], SOFA[0], Y1)
-    block(-2.80, 5.40, -2.40, 5.84)
-    block(CHAIR[0] - 0.22, CHAIR[1] - 0.24, CHAIR[0] + 0.12, CHAIR[1] + 0.30)
-    block(-1.45, Y0, X1, 4.40)
-    block(-1.34, 4.40, FREEZER[0], 4.88)
 
 
 def build():

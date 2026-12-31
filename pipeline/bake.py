@@ -54,6 +54,7 @@ shop.build()
 prepare_lamp_globe()
 log("built", {name: len(objects) for name, objects in kit.groups.items()})
 (OUT / "colliders.json").write_text(json.dumps(kit.colliders))
+write_props("shop")
 
 if PREVIEW:
     for obj in kit.groups["proxy"] + kit.groups["glass"] + kit.groups["ovenglass"] + kit.groups["fridgeglassleft"] + kit.groups["fridgeglassright"]:
@@ -61,7 +62,7 @@ if PREVIEW:
     preview(VIEWS, 960, 560, 48)
     sys.exit()
 
-shell, fixtures, small = join("shell"), join("fix"), join("vtx")
+shell, fixtures = join("shell"), join("fix")
 door, door_glass = join("ovendoor"), join("ovenglass")
 hands = [join(f"clock{name}") for name in ("hour", "minute", "second")]
 fridge_doors = [join(f"fridgedoor{side}") for side in ("left", "right")]
@@ -78,18 +79,25 @@ for spit in spits:
     spit.hide_render = True
 
 quick = "quick" in options
+PARTS = {"shell", "fix", "bare", "volume", "spits", "small"}
+wanted = PARTS & set(options) or PARTS
 with MatteMetals():
-    if "small" not in options and "volume" not in options:
-        if "fix" not in options:
-            bake_image(shell, "light_shell", 3072, 3072, 24 if quick else 160)
+    if "bare" in wanted:
+        bake_bare([(shell, "shell", 1536), (fixtures, "fix", 2048)], 24 if quick else 160)
+small = join("vtx")
+with MatteMetals():
+    if "shell" in wanted:
+        bake_image(shell, "light_shell", 3072, 3072, 24 if quick else 160)
+    if "fix" in wanted:
         bake_image(fixtures, "light_fix", 4096, 4096, 24 if quick else 160)
-    bake_volume(64 if quick else 512)
-    if "volume" in options:
+    if "volume" in wanted:
+        bake_volume(64 if quick else 512)
+    if wanted == {"volume"}:
         sys.exit()
     bake_vertices(small, 48 if quick else 320)
     for part in (door, *hands, *fridge_doors):
         bake_vertices(part, 48 if quick else 512)
-    for name, proxy in proxies.items():
+    for name, proxy in proxies.items() if "spits" in wanted else ():
         bake_image(proxy, f"light_{name.removesuffix('_proxy')}", 256, 256, 64 if quick else 512)
 
 for part in kit.groups["door"] + kit.groups["backdoor"]:
