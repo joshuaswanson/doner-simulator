@@ -7,6 +7,7 @@ const GRAVITY = 9.81;
 const PAN = { x0: 0.17, x1: 0.625, halfDepth: 0.245, y: 0.957 };
 const DISH = { radius: 0.15, y: 0.998 };
 const PIECE_THICKNESS = 0.0042;
+export const PIECE_LENGTH = 0.042;
 
 function flakeGeometry(seed) {
   const random = (() => {
@@ -29,7 +30,7 @@ function flakeGeometry(seed) {
     for (let i = 0; i <= along; i++) {
       const t = i / along - 0.5;
       const angle = t * bend;
-      const radius = 0.042 / Math.max(Math.abs(bend), 0.2);
+      const radius = PIECE_LENGTH / Math.max(Math.abs(bend), 0.2);
       for (let j = 0; j <= across; j++) {
         const s = (j / across - 0.5) * 2;
         const z = s * outline[i].width + outline[i].shift;
@@ -127,12 +128,11 @@ export class Flakes {
     return row * GRID + column;
   }
 
-  spawn(surface, point, outward, drag) {
+  add(surface, point, outward, { size, length }) {
     const shape = this.shapes[this.turn++ % SHAPES];
     const index = shape.next;
     shape.next = (shape.next + 1) % PER_SHAPE;
     shape.mesh.count = Math.max(shape.mesh.count, index + 1);
-    const size = 0.75 + Math.random() * 0.65;
     const light = surface.lightAt(Math.atan2(-outward.z, outward.x), (point.y - surface.axis.y) / surface.height);
     const replaced = shape.pieces[index];
     if (replaced?.landedAt !== undefined) this.pile(replaced, -1);
@@ -140,11 +140,13 @@ export class Flakes {
       surface,
       index,
       size,
-      position: point.clone().addScaledVector(outward, 0.006),
-      velocity: outward.clone().multiplyScalar(0.03 + Math.random() * 0.13).addScaledVector(drag, (Math.random() - 0.3) * 0.16).setY(-0.10 - Math.random() * 0.25),
-      quaternion: new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), outward).multiply(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), Math.PI / 2 + (Math.random() - 0.5))),
-      spin: new THREE.Vector3(Math.random() - 0.5, Math.random() - 0.5, Math.random() - 0.5).multiplyScalar(11),
+      length,
+      position: point.clone(),
+      velocity: new THREE.Vector3(),
+      quaternion: new THREE.Quaternion(),
+      spin: new THREE.Vector3(),
       light,
+      hanging: false,
       resting: false,
       age: 0,
     };
@@ -152,6 +154,29 @@ export class Flakes {
     shape.mesh.geometry.getAttribute('tone').setX(index, Math.random());
     shape.mesh.geometry.getAttribute('tone').needsUpdate = true;
     this.paint(shape, piece, 1);
+    return piece;
+  }
+
+  spawn(surface, point, outward, drag) {
+    const size = 0.65 + Math.random() * 0.60;
+    const piece = this.add(surface, point.clone().addScaledVector(outward, 0.006), outward, { size, length: PIECE_LENGTH * size });
+    piece.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), outward).multiply(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), Math.PI / 2 + (Math.random() - 0.5)));
+    this.drop(piece, outward, drag, 11);
+  }
+
+  drop(piece, outward, drag, tumble) {
+    piece.hanging = false;
+    piece.velocity.copy(outward).multiplyScalar(0.03 + Math.random() * 0.13).addScaledVector(drag, (Math.random() - 0.3) * 0.16).setY(-0.10 - Math.random() * 0.25);
+    piece.spin.set(Math.random() - 0.5, Math.random() - 0.5, Math.random() - 0.5).multiplyScalar(tumble);
+  }
+
+  /** Lets a strip dangle from the blade, curling away from the meat as it lengthens. */
+  hang(piece, anchor, outward, sway) {
+    const side = new THREE.Vector3(outward.z, 0, -outward.x);
+    const along = new THREE.Vector3(0, -1, 0).addScaledVector(outward, 0.18 + piece.length * 3).addScaledVector(side, sway).normalize();
+    const away = outward.clone().addScaledVector(along, -outward.dot(along)).normalize();
+    piece.quaternion.setFromRotationMatrix(this.matrix.makeBasis(along, away, side.crossVectors(along, away)));
+    piece.position.copy(anchor).addScaledVector(along, piece.length / 2);
   }
 
   paint(shape, piece, openness) {
@@ -169,9 +194,10 @@ export class Flakes {
         if (!piece || piece.resting) continue;
         moved = true;
         const steps = Math.ceil(dt / 0.008);
-        for (let i = 0; i < steps && !piece.settling; i++) this.fall(piece, dt / steps);
+        for (let i = 0; i < steps && !piece.settling && !piece.hanging; i++) this.fall(piece, dt / steps);
         if (piece.settling) this.settle(shape, piece, dt);
-        this.scale.setScalar(piece.size * Math.min(1, 0.35 + piece.age * 9));
+        const emerged = Math.min(1, 0.35 + piece.age * 9);
+        this.scale.set((piece.length / PIECE_LENGTH) * emerged, piece.size * emerged, piece.size * emerged);
         shape.mesh.setMatrixAt(piece.index, this.matrix.compose(piece.position, piece.quaternion, this.scale));
         piece.age += dt;
       }
@@ -202,11 +228,16 @@ export class Flakes {
         spin.multiplyScalar(0.8);
       }
     }
-    position.x = THREE.MathUtils.clamp(position.x, PAN.x0 + 0.02, PAN.x1 - 0.022);
-    position.z = THREE.MathUtils.clamp(position.z, surface.axis.z - PAN.halfDepth + 0.025, surface.axis.z + PAN.halfDepth - 0.025);
+    this.keepInPan(piece, position);
 
     const heights = this.heapFor(surface);
     if (position.y <= heights[this.cellIndex(surface, position.x, position.z)] + PIECE_THICKNESS) this.land(piece, heights);
+  }
+
+  keepInPan({ surface, length }, position) {
+    const margin = Math.max(0.022, length * 0.42);
+    position.x = THREE.MathUtils.clamp(position.x, PAN.x0 + margin, PAN.x1 - margin);
+    position.z = THREE.MathUtils.clamp(position.z, surface.axis.z - PAN.halfDepth + margin, surface.axis.z + PAN.halfDepth - margin);
   }
 
   land(piece, heights) {
@@ -240,6 +271,7 @@ export class Flakes {
         .multiply(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), Math.random() * Math.PI * 2)),
       time: 0,
     };
+    this.keepInPan(piece, piece.settling.position);
     piece.landedAt = cell;
     this.pile(piece, 1);
     this.shadeNeighbours(piece);

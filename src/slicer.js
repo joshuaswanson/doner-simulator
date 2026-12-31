@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { PIECE_LENGTH } from './flakes.js';
 import { BLADE_RADIUS } from './meat.js';
 import { directlyOver } from './pointing.js';
 
@@ -8,6 +9,7 @@ const HANG_HEIGHT = 0.315;
 const CARRIED = new THREE.Vector3(0.20, -0.15, -0.42);
 const FLAKE_VOLUME = 1.4;
 const MOST_FLAKES_PER_SECOND = 16;
+const STRIPS = { most: 3, apart: 0.28, starved: 0.2, shortest: 0.055, longest: 0.080 };
 
 function pickBox(size, centre) {
   const box = new THREE.Mesh(new THREE.BoxGeometry(...size));
@@ -51,6 +53,8 @@ export class Slicer {
     this.caster = new THREE.Raycaster();
     this.volume = 0;
     this.allowance = 0;
+    this.strips = [];
+    this.sinceStrip = 0;
     this.goal = { position: new THREE.Vector3(), quaternion: new THREE.Quaternion() };
     this.basis = new THREE.Matrix4();
     this.glow = 0;
@@ -123,6 +127,7 @@ export class Slicer {
       this.lay(contact, time);
       const near = this.tool.position.distanceTo(this.goal.position) < 0.035;
       if (near) cutting = this.cut(contact, dt, time);
+      else this.breakOff(() => true);
     } else if (this.held) {
       this.carry(time);
     } else {
@@ -133,6 +138,7 @@ export class Slicer {
     this.tool.position.lerp(this.goal.position, ease);
     this.tool.quaternion.slerp(this.goal.quaternion, ease);
     if (this.pressing) this.tool.position.addScaledVector(new THREE.Vector3(Math.sin(time * 190), Math.sin(time * 233), Math.sin(time * 271)), cutting ? 0.00035 : 0.00015);
+    if (!contact) this.breakOff(() => true);
     this.ambience.motor(this.pressing, cutting);
     this.flakes.update(dt);
 
@@ -175,6 +181,7 @@ export class Slicer {
     this.volume = Math.min(this.volume + removed, 40);
     this.allowance = Math.min(this.allowance + dt * MOST_FLAKES_PER_SECOND, 2);
     const drag = new THREE.Vector3(outward.z, 0, -outward.x).multiplyScalar(Math.sign(surface.speed));
+    this.growStrips({ surface, outward, drag, removed }, dt, time);
     while (this.volume > FLAKE_VOLUME && this.allowance >= 1) {
       this.volume -= FLAKE_VOLUME * (0.7 + Math.random() * 0.7);
       this.allowance -= 1;
@@ -183,5 +190,43 @@ export class Slicer {
       this.flakes.spawn(surface, point, outward, drag);
     }
     return removed;
+  }
+
+  /** Meat that keeps feeding the blade peels off in strips, each hanging on until it is too long or the cut ends. */
+  growStrips({ surface, outward, drag, removed }, dt, time) {
+    this.sinceStrip += dt;
+    this.unfed = removed ? 0 : (this.unfed ?? 0) + dt;
+    this.breakOff(({ piece, limit }) => piece.surface !== surface || piece.length >= limit || this.unfed > STRIPS.starved);
+    if (removed && this.strips.length < STRIPS.most && this.sinceStrip > STRIPS.apart) {
+      this.sinceStrip = 0;
+      const piece = this.flakes.add(surface, this.goal.position, outward, { size: 0.80 + Math.random() * 0.35, length: 0.006 });
+      piece.hanging = true;
+      const taken = this.strips.map(({ slot }) => slot);
+      this.strips.push({
+        piece,
+        slot: [0, 1, 2].find((slot) => !taken.includes(slot)),
+        limit: THREE.MathUtils.lerp(STRIPS.shortest, STRIPS.longest, Math.random()),
+        speed: 0.055 + Math.random() * 0.03,
+        phase: Math.random() * 6,
+      });
+    }
+    for (const strip of this.strips) {
+      const { piece, slot, speed, phase } = strip;
+      const growth = this.unfed ? 0 : speed * dt;
+      piece.length += growth;
+      this.volume = Math.max(0, this.volume - (growth / PIECE_LENGTH) * FLAKE_VOLUME);
+      const anchor = this.goal.position.clone().addScaledVector(outward, 0.005).addScaledVector(drag, (slot - 1) * BLADE_RADIUS * 0.55);
+      anchor.y -= BLADE_RADIUS * (slot === 1 ? 0.95 : 0.78);
+      this.flakes.hang(piece, anchor, outward, Math.sin(time * 9 + phase) * 0.10);
+      Object.assign(strip, { outward, drag });
+    }
+  }
+
+  breakOff(done) {
+    this.strips = this.strips.filter((strip) => {
+      if (!strip.drag || !done(strip)) return true;
+      this.flakes.drop(strip.piece, strip.outward, strip.drag, 5);
+      return false;
+    });
   }
 }
