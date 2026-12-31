@@ -631,10 +631,6 @@ def serving_counter():
     for layer in range(8):
         for kind in ("corn", "carrot", "jalapeno", "feta"):
             blobs("vtx", kind, (1.98, 4.92, 0.928 + layer * 0.012), (0.043, 0.043), 0.004, 5, 0.011, (1, 1, 0.45), 10)
-    tray_x, tray_y = 1.72, 4.86
-    cylinder("vtx", "tin", (tray_x, tray_y, 0.92), 0.10, 0.006, 36)
-    for dx, dy in ((0.04, 0.03), (-0.045, 0.02), (0.0, -0.05)):
-        tea_glass((tray_x + dx, tray_y + dy, 0.926))
 
     for i in range(3):
         takeaway_boxes((1.80, 2.62 + i * 0.16, top_z + 0.016), 4 + i % 2)
