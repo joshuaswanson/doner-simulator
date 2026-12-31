@@ -200,6 +200,21 @@ export class Washroom {
     this.urinalFlush = new Flush(this.urinal, null, 0.012, position, this.ambience);
   }
 
+  /** The standing waters: where they are, how high they stand and how hard they are being flushed. */
+  get pools() {
+    const pool = (water, half, middle = water.mesh.position) => ({
+      middle: new THREE.Vector2(middle.x, middle.z), half,
+      level: () => (water.mesh.visible ? water.mesh.position.y : -Infinity),
+      whirl: () => water.uniforms.swirl.value,
+      poke: (point) => water.poke(point, 0.0045, 0.07),
+    });
+    return [
+      { ...pool(this.toilet, new THREE.Vector2(0.075, 0.105)), swallows: true },
+      pool(this.urinal, new THREE.Vector2(0.06, 0.06)),
+      { ...pool(this.faucet.pool, new THREE.Vector2(0.095, 0.14)), whirl: () => 0 },
+    ];
+  }
+
   get inside() {
     return this.player.position.y < PAST_DOORWAY;
   }

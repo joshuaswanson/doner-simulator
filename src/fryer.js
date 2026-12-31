@@ -26,6 +26,16 @@ export class Fryer {
     });
   }
 
+  get pools() {
+    return this.wells.map(({ liquid }) => {
+      const { x, z } = liquid.mesh.position;
+      return {
+        hot: true, middle: new THREE.Vector2(x, z), half: new THREE.Vector2(SIZE.x / 2, SIZE.y / 2), square: true,
+        level: () => SURFACE, whirl: () => 0, poke: (point) => liquid.poke(point, 0.0010, 0.05),
+      };
+    });
+  }
+
   update(dt, time, camera) {
     for (const { liquid, frying } of this.wells) {
       const near = camera.position.distanceToSquared(liquid.mesh.position) < 9;

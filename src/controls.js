@@ -7,8 +7,8 @@ const CENTRE = new THREE.Vector2();
 
 /** Routes mouse and any number of fingers to looking, walking and whatever is within reach. */
 export class Controls {
-  constructor({ element, player, slicer, kitchen, extinguisher, places, pad, reticle }) {
-    Object.assign(this, { element, player, slicer, kitchen, extinguisher, places, pad, reticle });
+  constructor({ element, player, slicer, kitchen, extinguisher, tongs, places, pad, reticle }) {
+    Object.assign(this, { element, player, slicer, kitchen, extinguisher, tongs, places, pad, reticle });
     this.fingers = new Map();
     this.knob = pad.firstElementChild;
     this.hovered = null;
@@ -36,9 +36,10 @@ export class Controls {
   /** The nearest thing at this screen position that can be tapped (act) or held down on (press), or null. */
   under(pointer) {
     const ray = this.slicer.castFrom(pointer).clone();
-    const everything = [this.slicer, this.kitchen, this.extinguisher, ...this.places].flatMap((place) => place.under(ray) ?? []);
+    const everything = [this.slicer, this.kitchen, this.extinguisher, this.tongs, ...this.places].flatMap((place) => place.under(ray) ?? []);
     const found = this.extinguisher.held ? everything.filter(({ swings, act, hook, spray }) => spray || hook || (swings && act)) : everything;
-    const nearest = found.sort((a, b) => a.distance - b.distance)[0];
+    found.sort((a, b) => a.distance - b.distance);
+    const nearest = found.some(({ meat }) => meat) ? found.find(({ meat, swings, act }) => meat || (swings && act)) : found[0];
     return nearest?.act || nearest?.press ? nearest : null;
   }
 

@@ -16,6 +16,7 @@ const KEPT_FREE = [
   { x: 1.95, z: -1.020, wide: 0.10, deep: 0.10, low: 0.9, high: 1.4 },
   { x: 0.40, z: -3.70, wide: 0.20, deep: 0.20, low: 0.9, high: 1.2 },
   { x: 0.36, z: -3.975, wide: 0.20, deep: 0.03, low: 0.9, high: 0.95 },
+  { x: 0.45, z: -1.305, wide: 0.17, deep: 0.05, low: 0.9, high: 0.97 },
   { x: 0.36, z: -2.06, wide: 0.07, deep: 0.07, low: 0.9, high: 1.4 },
   { x: 0.36, z: -3.05, wide: 0.32, deep: 0.30, low: 0.9, high: 1.3 },
   { x: 0.365, z: -4.30, wide: 0.22, deep: 0.23, low: 0.9, high: 1.2 },
@@ -150,9 +151,16 @@ export class Solids {
     }
   }
 
-  /** Height of the highest surface under a point, no deeper than `reach`. */
-  below(x, y, z, reach) {
+  /** The first fixed surface straight below a point, its normal turned upwards. */
+  under(x, y, z, reach) {
     const found = this.hit(this.down.set(this.above.set(x, y, z), DOWN), reach);
+    if (found?.normal.y < 0) found.normal.negate();
+    return found;
+  }
+
+  /** Height of the highest surface under a point, no deeper than `reach`, if it is level. */
+  below(x, y, z, reach) {
+    const found = this.under(x, y, z, reach);
     return found && Math.abs(found.normal.y) > 0.95 ? found.point.y : null;
   }
 

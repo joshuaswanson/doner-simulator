@@ -1,10 +1,11 @@
 import * as THREE from 'three';
+import { inHandDepth, inHandHead, inHandUniforms } from './inhand.js';
 
 const PER_SHAPE = 500;
 const SHAPES = 3;
 const GRID = 56;
 const GRAVITY = 9.81;
-const PAN = { x0: 0.17, x1: 0.625, halfDepth: 0.245, y: 0.957 };
+export const PAN = { x0: 0.17, x1: 0.625, halfDepth: 0.245, y: 0.957 };
 const DISH = { radius: 0.15, y: 0.998 };
 const PIECE_THICKNESS = 0.0042;
 export const PIECE_LENGTH = 0.042;
@@ -64,9 +65,10 @@ function flakeGeometry(seed) {
 function flakeMaterial(meat) {
   const material = new THREE.MeshStandardMaterial({ map: meat.map, roughness: 0.30, envMapIntensity: 0 });
   material.onBeforeCompile = (shader) => {
+    Object.assign(shader.uniforms, inHandUniforms);
     shader.vertexShader = shader.vertexShader
-      .replace('#include <common>', '#include <common>\nattribute float crust; attribute vec4 glow; attribute float tone; varying float vCrust; varying vec4 vGlow; varying float vTone; varying vec3 vUpward;')
-      .replace('#include <project_vertex>', '#include <project_vertex>\nvCrust = crust; vGlow = glow; vTone = tone; vUpward = normalize( mat3( modelMatrix ) * mat3( instanceMatrix ) * objectNormal );');
+      .replace('#include <common>', `#include <common>\n${inHandHead}\nattribute float carried; attribute float crust; attribute vec4 glow; attribute float tone; varying float vCrust; varying vec4 vGlow; varying float vTone; varying vec3 vUpward;`)
+      .replace('#include <project_vertex>', `#include <project_vertex>${inHandDepth('carried')}\nvCrust = crust; vGlow = glow; vTone = tone; vUpward = normalize( mat3( modelMatrix ) * mat3( instanceMatrix ) * objectNormal );`);
     shader.fragmentShader = shader.fragmentShader
       .replace('#include <common>', '#include <common>\nvarying float vCrust; varying vec4 vGlow; varying float vTone; varying vec3 vUpward;')
       .replace('#include <map_fragment>', /* glsl */ `
@@ -94,6 +96,7 @@ export class Flakes {
       mesh.frustumCulled = false;
       mesh.count = 0;
       mesh.geometry.setAttribute('glow', new THREE.InstancedBufferAttribute(new Float32Array(PER_SHAPE * 4), 4));
+      mesh.geometry.setAttribute('carried', new THREE.InstancedBufferAttribute(new Float32Array(PER_SHAPE), 1));
       mesh.geometry.setAttribute('tone', new THREE.InstancedBufferAttribute(new Float32Array(PER_SHAPE), 1));
       scene.add(mesh);
       return { mesh, next: 0, pieces: [] };
@@ -137,7 +140,9 @@ export class Flakes {
     const light = surface.lightAt(Math.atan2(-outward.z, outward.x), (point.y - surface.axis.y) / surface.height);
     const replaced = shape.pieces[index];
     if (replaced?.landedAt !== undefined) this.pile(replaced, -1);
+    if (replaced) replaced.gone = true;
     const piece = {
+      shape,
       surface,
       index,
       size,
@@ -156,7 +161,78 @@ export class Flakes {
     shape.mesh.geometry.getAttribute('tone').setX(index, Math.random());
     shape.mesh.geometry.getAttribute('tone').needsUpdate = true;
     this.paint(shape, piece, 1);
+    this.show(piece, false);
     return piece;
+  }
+
+  /** Whether a piece is drawn as something in the player's hand. */
+  show(piece, carried) {
+    const attribute = piece.shape.mesh.geometry.getAttribute('carried');
+    if (attribute.getX(piece.index) === Number(carried)) return;
+    attribute.setX(piece.index, Number(carried));
+    attribute.needsUpdate = true;
+  }
+
+  *lying() {
+    for (const { pieces } of this.shapes) for (const piece of pieces) if (piece?.resting && !piece.gone && !piece.held) yield piece;
+  }
+
+  /** The nearest piece at rest that a ray passes close by, with its distance. */
+  along({ origin, direction }, reach) {
+    let nearest = null;
+    const away = new THREE.Vector3();
+    for (const piece of this.lying()) {
+      away.subVectors(piece.position, origin);
+      const distance = away.dot(direction);
+      if (distance < 0 || distance > (nearest?.distance ?? reach)) continue;
+      if (away.lengthSq() - distance * distance < 0.014 ** 2) nearest = { piece, distance };
+    }
+    return nearest;
+  }
+
+  /** Takes the uppermost pieces round a point out of wherever they lie. */
+  gather(point, radius, count) {
+    const close = [...this.lying()].filter(({ position }) => Math.hypot(position.x - point.x, position.z - point.z) < radius && Math.abs(position.y - point.y) < 0.05);
+    const taken = close.sort((a, b) => b.position.y - a.position.y).slice(0, count);
+    for (const piece of taken) {
+      if (piece.landedAt !== undefined) this.pile(piece, -1);
+      piece.landedAt = undefined;
+      piece.settling = null;
+      piece.held = true;
+    }
+    for (const piece of this.lying()) {
+      if (piece.position.distanceTo(point) > radius + 0.02 || !(piece.openness < 0.9)) continue;
+      piece.openness = Math.min(0.9, piece.openness + 0.35);
+      this.paint(piece.shape, piece, piece.openness);
+    }
+    return taken;
+  }
+
+  /** Puts a piece exactly here. */
+  place(piece, position, quaternion, size = 1) {
+    piece.position.copy(position);
+    piece.quaternion.copy(quaternion);
+    this.scale.set(piece.length / PIECE_LENGTH, piece.size, piece.size).multiplyScalar(size);
+    piece.shape.mesh.setMatrixAt(piece.index, this.matrix.compose(position, quaternion, this.scale));
+    piece.shape.mesh.instanceMatrix.needsUpdate = true;
+  }
+
+  relight(piece, light, openness) {
+    piece.light = light;
+    piece.openness = openness;
+    this.paint(piece.shape, piece, openness);
+  }
+
+  /** Lets a piece fall into the pan under a spit. */
+  returnTo(piece, surface) {
+    Object.assign(piece, { surface, held: false, resting: false, settling: null, slide: null, curl: 1, openness: undefined });
+    piece.velocity.set((Math.random() - 0.5) * 0.1, 0, (Math.random() - 0.5) * 0.1);
+    piece.spin.randomDirection().multiplyScalar(5);
+  }
+
+  vanish(piece) {
+    this.place(piece, piece.position, piece.quaternion, 0);
+    piece.gone = true;
   }
 
   /** Lays a piece flat against the blade's underside, its top end at the anchor. */

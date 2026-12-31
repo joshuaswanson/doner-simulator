@@ -82,6 +82,9 @@ function breadMaterial(source) {
   return material;
 }
 
+const FILLED = 0.125;
+const OFFERED = 0.52;
+
 export class Loaf {
   constructor(index) {
     this.index = index;
@@ -92,7 +95,7 @@ export class Loaf {
   }
 
   renew() {
-    Object.assign(this, { toast: 0, heat: 0, slit: 0, gape: 0, gapeSpeed: 0, gapeGoal: 0, above: 0, below: 0, glow: 0, inviting: false, inOven: false, warmth: 0, powder: 0, carried: false, support: null, stiffness: 11 });
+    Object.assign(this, { filled: 0, offered: false, toast: 0, heat: 0, slit: 0, gape: 0, gapeSpeed: 0, gapeGoal: 0, above: 0, below: 0, glow: 0, inviting: false, inOven: false, warmth: 0, powder: 0, carried: false, support: null, stiffness: 11 });
   }
 
   get raw() {
@@ -127,7 +130,8 @@ export class Loaf {
     const ease = 1 - Math.exp(-this.stiffness * dt);
     this.position.lerp(this.goal.position, ease);
     this.quaternion.slerp(this.goal.quaternion, ease);
-    this.gapeSpeed += ((this.gapeGoal - this.gape) * 130 - this.gapeSpeed * 13) * dt;
+    const gapeGoal = Math.max(this.gapeGoal, this.offered ? OFFERED : 0, this.filled * FILLED);
+    this.gapeSpeed += ((gapeGoal - this.gape) * 130 - this.gapeSpeed * 13) * dt;
     this.gape = Math.max(0, this.gape + this.gapeSpeed * dt);
     this.glow = THREE.MathUtils.lerp(this.glow, this.inviting ? 1 : 0, 1 - Math.exp(-10 * dt));
     this.warmth = THREE.MathUtils.lerp(this.warmth, this.inOven ? 1 : 0, 1 - Math.exp(-6 * dt));

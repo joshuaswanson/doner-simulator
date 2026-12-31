@@ -168,6 +168,18 @@ export class Ambience {
     this.burst(position, { type: 'lowpass', from: 700, to: 300, volume: 0.35, attack: 0.004, hold: 0.01, release: 0.07 });
   }
 
+  /** Wet meat landing on something hard, or in water. */
+  splat(position, wet) {
+    if (!this.context) return;
+    this.burst(position, { type: 'lowpass', from: 900, to: 260, volume: 0.5, attack: 0.004, hold: 0.014, release: 0.10 });
+    if (wet) this.burst(position, { type: 'bandpass', from: 420, to: 1300, volume: 0.45, attack: 0.02, hold: 0.03, release: 0.16, Q: 4 });
+  }
+
+  sizzle(position) {
+    if (!this.context) return;
+    this.burst(position, { type: 'highpass', from: 3800, to: 5200, volume: 0.30, attack: 0.03, hold: 0.7, release: 1.8 });
+  }
+
   unseal(position) {
     if (!this.context) return;
     this.burst(position, { type: 'bandpass', from: 380, to: 900, volume: 0.5, attack: 0.012, hold: 0.04, release: 0.16, Q: 1.2 });

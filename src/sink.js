@@ -5,12 +5,27 @@ import { split } from './split.js';
 import { Stream } from './stream.js';
 
 const REACH = 1.8;
-const BASIN = { centre: new THREE.Vector3(0.365, 0.9122, -4.30), half: new THREE.Vector3(0.195, 0.165, 0.20) };
+export const BASIN = { centre: new THREE.Vector3(0.365, 0.9122, -4.30), half: new THREE.Vector3(0.195, 0.165, 0.20) };
 const NOZZLE = new THREE.Vector3(0.32, 1.128, -4.30);
 const JET = 0.0078;
 const LEVER = { foot: new THREE.Vector3(0.09, 0.955, -4.30), tip: new THREE.Vector3(0.13, 0.985, -4.37), radius: 0.0075, turn: -0.75 };
 
-/** Looks through the opening into a steel basin that lies below the worktop, with the lower part of the jet standing in it. */
+/** Cuts the opening for the basin out of the worktop. */
+export function openWorktop(material) {
+  const dress = material.onBeforeCompile;
+  const key = material.customProgramCacheKey;
+  const { centre, half } = BASIN;
+  const span = (axis) => `abs( vWorld.${axis} - ( ${centre[axis].toFixed(4)} ) ) < ${half[axis].toFixed(4)}`;
+  material.onBeforeCompile = (shader, renderer) => {
+    dress.call(material, shader, renderer);
+    shader.fragmentShader = shader.fragmentShader.replace('#include <clipping_planes_fragment>', `#include <clipping_planes_fragment>
+      if ( ${span('x')} && ${span('z')} && vWorld.y > 0.70 && vWorld.y < ${centre.y.toFixed(4)} ) discard;`);
+  };
+  material.customProgramCacheKey = () => `${key.call(material)}-sink`;
+  return material;
+}
+
+/** Looks through the opening into a steel basin below the worktop; its depth is that of the steel, so that things can lie inside. */
 const basinShader = {
   vertexShader: 'varying vec3 vWorld; void main() { vWorld = ( modelMatrix * vec4( position, 1.0 ) ).xyz; gl_Position = projectionMatrix * viewMatrix * vec4( vWorld, 1.0 ); }',
   fragmentShader: /* glsl */ `
@@ -18,10 +33,8 @@ const basinShader = {
     uniform vec3 halfSize;
     uniform vec3 light;
     uniform vec3 nozzle;
-    uniform float jet;
+    uniform mat4 projectionMatrix;
     uniform float time;
-    uniform float head;
-    uniform float tail;
     uniform float wet;
     uniform float drumming;
     uniform samplerCube surroundings;
@@ -93,27 +106,16 @@ const basinShader = {
       colour = mix( colour, min( roomAlong( hit, reflect( view, watery ), 1.0, steel ), light * 2.5 ), film * shine );
       colour *= 1.0 + film * clamp( ( slope.x + slope.y ) * 0.9, - 0.35, 0.8 );
 
-      vec2 to = start.xz - nozzle.xz;
-      float a = dot( view.xz, view.xz ), b = dot( to, view.xz );
-      float nearest = - b / max( a, 1e-5 );
-      float fallen = ( nozzle.y - ( start.y + view.y * nearest ) ) / ( nozzle.y + halfSize.y );
-      float width = jet * mix( 1.0, 0.66, sqrt( clamp( fallen, 0.0, 1.0 ) ) ) * ( 1.0 + 0.05 * sin( fallen * 30.0 - time * 34.0 ) );
-      float inside = b * b - a * ( dot( to, to ) - width * width );
-      float touch = ( - b - sqrt( max( inside, 0.0 ) ) ) / max( a, 1e-5 );
-      if ( inside > 0.0 && touch > 0.0 && touch < path && fallen < head && fallen > tail ) {
-        vec3 at = start + view * touch;
-        vec3 out_ = normalize( vec3( at.x - nozzle.x, 0.0, at.z - nozzle.z ) );
-        out_ = normalize( out_ + vec3( 0.0, 0.22 * fallen * sin( fallen * 30.0 - time * 34.0 ) + 0.08 * sin( fallen * 71.0 - time * 60.0 ), 0.0 ) );
-        float facing = abs( dot( view, out_ ) );
-        vec3 glint = mix( mix( colour, light * 0.75, 0.35 ), roomAlong( at, reflect( view, out_ ), 0.0, steel ), 0.03 + 0.97 * pow( 1.0 - facing, 4.0 ) );
-        colour = mix( colour, glint, mix( 0.50, 0.95, 1.0 - facing * facing ) );
-      }
       gl_FragColor = vec4( colour, 1.0 );
+      vec4 clip = projectionMatrix * viewMatrix * vec4( origin + hit, 1.0 );
+      gl_FragDepth = clip.z / clip.w * 0.5 + 0.5;
     }`,
 };
 
 /** The sink in the worktop behind the counter, with a mixer tap that opens at a touch. */
 export class KitchenSink {
+  drain = new THREE.Vector2(BASIN.centre.x + 0.055, BASIN.centre.z);
+
   constructor({ scene, shop, ambience }) {
     this.ambience = ambience;
     const { centre, half } = BASIN;
@@ -126,13 +128,15 @@ export class KitchenSink {
     this.basin = new THREE.Mesh(new THREE.PlaneGeometry(half.x * 2, half.z * 2).rotateX(-Math.PI / 2), new THREE.ShaderMaterial({
       ...basinShader,
       uniforms: {
-        origin: { value: centre }, halfSize: { value: half }, light: { value: lit }, nozzle: { value: NOZZLE.clone().sub(centre) }, jet: { value: JET },
-        time: this.time, head: this.stream.head, tail: this.stream.tail, wet: this.wet, drumming: this.drumming, surroundings: probes.staffSharp,
+        origin: { value: centre }, halfSize: { value: half }, light: { value: lit }, nozzle: { value: NOZZLE.clone().sub(centre) },
+        time: this.time, wet: this.wet, drumming: this.drumming, surroundings: probes.staffSharp,
       },
     }));
     this.basin.position.copy(centre);
     scene.add(this.basin, this.stream.mesh);
     this.hangLever(scene, shop);
+    const within = ({ x, y, z }) => Math.abs(x - centre.x) < half.x + 0.001 && Math.abs(z - centre.z) < half.z + 0.001 && Math.abs(y - centre.y) < 0.002;
+    shop.traverse((node) => node.isMesh && node.material.name === 'black' && node.material.lightMap && split(node, (a, b, c) => within(a) && within(b) && within(c)));
 
     this.boxes = [[[0.34, 0.36, 0.16], [0.21, 1.10, -4.31]], [[half.x * 2, 0.02, half.z * 2], centre.toArray()]].map(([size, at]) => {
       const box = new THREE.Mesh(new THREE.BoxGeometry(...size));
