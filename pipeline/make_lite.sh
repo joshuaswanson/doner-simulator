@@ -3,7 +3,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 work=$(mktemp -d)
 mkdir -p public/assets/lite
-detailed='{floor_nor,floor_diff,floor_rough,walltile_*,meat_*,menu_*,window_lettering,door_lettering,poster_istanbul,veg_diff,posters,shop_*,loaf_*,foam_print,can_*,br_*,cobblestone_square_*,floor_pavement_*}'
+detailed='{floor_nor,floor_diff,floor_rough,walltile_*,meat_*,menu_*,window_lettering,door_lettering,poster_istanbul,veg_diff,posters,graffiti_*,shop_*,loaf_*,foam_print,can_*,br_*,cobblestone_square_*,floor_pavement_*}'
 
 shrink() {
   npx gltf-transform resize "public/assets/$1.glb" "$work/$1-a.glb" --pattern "$detailed" --width 1024 --height 1024

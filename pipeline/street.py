@@ -12,7 +12,8 @@ G, T = GENERATED, SOURCE / "textures"
 SOLID, SMALL, GLOW = "street", "streetvtx", "streetemit"
 FACADE_Y = -12.4
 ROAD_Z = -0.12
-ASPECT = {**dict.fromkeys(("kres", "volt", "mera", "ork"), 900 / 2048), **dict.fromkeys(("zoko", "tilt", "vibe", "dose", "bomb"), 0.5), "miete": 0.25}
+ASPECT = {**dict.fromkeys(("kres", "volt", "mera", "ork"), 900 / 2048),
+          **dict.fromkeys(("zoko", "tilt", "vibe", "dose", "bomb"), 0.5), "miete": 0.25, "kevin": 0.25, "mess_a": 0.5, "mess_b": 0.5, "mess_c": 2.0}
 WEST, EAST = -25.0, 29.0
 
 
@@ -441,6 +442,13 @@ def graffiti():
         for number, z, facing in prints:
             sticker(number, -8.5 + i * 2.1, -3.02, z, 0.095, 0.0565, facing, (number * 7) % 13 - 6)
     spray("bomb", 3.75, -1.75, 0.006, 0.85, SMALL, -78, (0, 0, 1))
+    for name, x, y, z, width, turn in (("mess_a", 8.55, odd, 1.62, 4.3, 0), ("mess_b", -12.0, odd, 1.50, 4.2, 0), ("mess_b", 14.4, even, 2.75, 3.3, 2), ("mess_a", 24.0, odd, 1.6, 4.2, 0),
+                                       ("mess_c", 2.72, odd, 1.75, 0.62, 0), ("mess_c", 4.92, odd, 1.70, 0.55, 180), ("mess_c", -7.35, even, 1.75, 0.70, 0), ("mess_c", -8.02, odd, 1.6, 0.50, 180),
+                                       ("mess_c", -10.0, odd, 1.6, 0.45, 0), ("mess_c", 1.62, even, 1.7, 0.70, 180), ("kevin", -2.9, even, 4.22, 2.5, 0)):
+        spray(name, x, y + 0.008, z, width, SMALL, turn)
+    for x, y in ((0.58, even), (3.82, odd), (-8.98, odd), (18.4, even)):
+        spray("mess_c", x, y - 0.100, 1.18, 0.92, SMALL)
+    wrapped("graffiti_mess_b", 1.0, -10.4, 1.05, 0.659, 1.5, 0.75, 84)
 
 
 def bottle(x, y, material, lying=None):
