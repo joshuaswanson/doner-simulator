@@ -95,7 +95,6 @@ export class Faucet {
     mesh.visible = this.depth > 0.01;
     if (!mesh.visible) return;
     mesh.position.y = this.level + EMPTY * (1 - THREE.MathUtils.smoothstep(this.depth, 0, 1));
-    this.suds = Math.max(0, this.suds - dt / 5);
     uniforms.swirl.value = landing ? 0 : 0.22 * this.depth;
     uniforms.foam.value = landing ? 0.05 + 0.75 * this.suds : 0;
     if (landing) {
