@@ -21,6 +21,8 @@ def define_materials():
     mat("oak", diff=T / "oak_veneer_01_diff.jpg", nor=T / "oak_veneer_01_nor.jpg", rmap=T / "oak_veneer_01_rough.jpg", size=1.2)
     mat("steel", diff=G / "steel_diff.jpg", nor=G / "steel_nor.jpg", rmap=G / "steel_rough.jpg", metal=1.0, size=0.9)
     mat("chrome", "#d8d8d6", 0.09, 1.0)
+    mat("polished", "#e0dedb", 0.12, 1.0, nor=G / "polished_nor.jpg", rmap=G / "polished_rough.jpg", size=0.16)
+    mat("tissue", "#f3f1ea", 0.95, nor=G / "tissue_nor.jpg", size=0.035)
     mat("granite", diff=G / "granite_diff.jpg", rmap=G / "granite_rough.jpg", size=0.5)
     mat("anthracite", "#33363a", 0.42, nor=G / "plastic_nor.jpg", size=0.3)
     mat("black", "#17181a", 0.45, nor=G / "plastic_nor.jpg", size=0.3)
@@ -863,9 +865,7 @@ def table(y, messy):
 
     nx, ny = 4.46, y - 0.12
     with prop("dispenser", 0.6):
-        box("vtx", "steel", nx - 0.05, ny - 0.055, z, nx + 0.05, ny + 0.055, z + 0.13, 0.008, segments=2)
-        box("vtx", "black", nx - 0.052, ny - 0.035, z + 0.02, nx - 0.049, ny + 0.035, z + 0.11, 0)
-        box("vtx", "paper", nx - 0.062, ny - 0.03, z + 0.03, nx - 0.048, ny + 0.03, z + 0.10, 0.003)
+        napkin_dispenser((nx, ny, z), messy)
     shaker = (4.45, y + 0.03, z)
     with prop("shaker", 0.15):
         lathe("vtx", "label_pulbiber", [(0.0245, 0.012), (0.0245, 0.055)], shaker, 24)
@@ -888,6 +888,110 @@ def table(y, messy):
             crumpled_napkin((x + 0.02, y + 0.20, z + 0.018), 0.026)
         with prop("plant", 0.4):
             place("potted_plant_04", (4.42, y + 0.24, z), 40, 0.62)
+
+
+def rounded_ring(w, h, r, steps=7):
+    """A closed outline with corners rounded; the points just past each corner keep the flats flat."""
+    points = []
+    for quarter, (sx, sy) in enumerate(((1, 1), (-1, 1), (-1, -1), (1, -1))):
+        cx, cy = sx * (w / 2 - r), sy * (h / 2 - r)
+        arc = [(cx + r * math.cos(a), cy + r * math.sin(a)) for a in (math.pi / 2 * (quarter + k / steps) for k in range(steps + 1))]
+        before, after = Vector((math.sin(math.pi / 2 * quarter), -math.cos(math.pi / 2 * quarter))), Vector((-math.sin(math.pi / 2 * (quarter + 1)), math.cos(math.pi / 2 * (quarter + 1))))
+        points += [tuple(Vector(arc[0]) + before * 0.0012), *arc, tuple(Vector(arc[-1]) + after * 0.0012)]
+    return points
+
+
+def shell_of(material, rings, capped, outwards):
+    n = len(rings[0])
+    faces = [(j * n + i, j * n + (i + 1) % n, (j + 1) * n + (i + 1) % n, (j + 1) * n + i) for j in range(len(rings) - 1) for i in range(n)]
+    if capped:
+        faces.append(tuple(range((len(rings) - 1) * n, len(rings) * n)))
+    mesh = make_mesh([p for ring in rings for p in ring], faces, None, True, 50)
+    if sum(polygon.normal.dot(outwards(polygon.center)) * polygon.area for polygon in mesh.polygons) < 0:
+        mesh.flip_normals()
+    project_uv(mesh, tile_size[material], "h")
+    add("vtx", mesh, material)
+
+
+def tissue_sheet(at, width, length, across=40, along=34):
+    """A sheet of napkin with a front and a back; at gives the place for a position across and along it."""
+    rows = [[Vector(at(i / across, j / along)) for i in range(across + 1)] for j in range(along + 1)]
+    for side in (1, -1):
+        vertices = []
+        for j, row in enumerate(rows):
+            for i, p in enumerate(row):
+                normal = (row[min(i + 1, across)] - row[max(i - 1, 0)]).cross(rows[min(j + 1, along)][i] - rows[max(j - 1, 0)][i]).normalized()
+                vertices.append(p + normal * side * 0.00015)
+        faces, uvs = [], []
+        for j in range(along):
+            for i in range(across):
+                corners = [(i, j), (i + 1, j), (i + 1, j + 1), (i, j + 1)][::side]
+                faces.append([b * (across + 1) + a for a, b in corners])
+                uvs += [(a / across * width / tile_size["tissue"], b / along * length / tile_size["tissue"]) for a, b in corners]
+        add("vtx", make_mesh(vertices, faces, uvs, True), "tissue")
+
+
+def napkin_dispenser(foot, pulled):
+    x, y, z = foot
+    wide, deep, high, low = 0.104, 0.092, 0.126, 0.005
+    front = x + 0.050 - deep
+    r = 0.009
+    rise = [(0, low), (0, low + 0.0015)] + [(r * (1 - math.cos(a)), high - r + r * math.sin(a)) for a in (math.pi / 2 * k / 7 for k in range(8))] + [(r + 0.0015, high)]
+    middle = Vector((front + deep / 2, y, z + high / 2))
+    body = [[(middle.x + u, y + v, z + level) for u, v in rounded_ring(deep - 2 * inset, wide - 2 * inset, max(r - inset, 0.0005))] for inset, level in rise]
+    shell_of("polished", body, True, lambda p: p - middle)
+    for side in (-1, 1):
+        for end in (-1, 1):
+            cylinder("vtx", "black", (middle.x + end * (deep / 2 - 0.012), y + side * (wide / 2 - 0.012), z), 0.006, low + 0.001, 16)
+
+    centre = z + 0.0655
+    plate = [(0, 0), (0, 0.0060), (0.0004, 0.0074), (0.0014, 0.0084), (0.0028, 0.0088), (0.0040, 0.0088), (0.0050, 0.0083), (0.0062, 0.0080), (0.0122, 0.0080),
+             (0.0132, 0.0087), (0.0144, 0.0089), (0.0156, 0.0084), (0.0163, 0.0072), (0.0165, 0.0055), (0.0165, 0.0)]
+    rings = [[(front - out, y + u, centre + v) for u, v in rounded_ring(0.094 - 2 * inset, 0.112 - 2 * inset, max(0.0095 - inset * 0.3, 0.004))] for inset, out in plate]
+    shell_of("polished", rings, False, lambda p: Vector((-1, 0, 0)))
+    quad("vtx", "black", [(front - 0.0004, y + u * 0.034, centre + v * 0.044) for u, v in ((-1, -1), (-1, 1), (1, 1), (1, -1))][::-1])
+
+    local = np.random.default_rng(int(y * 1000))
+    phases = local.uniform(0, TAU, 8)
+    ripple = lambda u, k: 0.5 * math.sin(7 * u + phases[k]) + 0.3 * math.sin(17 * u + phases[k + 1]) + 0.2 * math.sin(31 * u + phases[k + 2])
+    slot = centre + 0.004
+    half = 0.0312
+    for up in (1, -1):
+        for layer in range(3):
+            gap = 0.0066 - layer * 0.0022
+            reach = (0.044 if up > 0 else 0.052)
+
+            def folded(u, v, up=up, layer=layer, gap=gap, reach=reach):
+                far = gap + (reach - gap) * (1 - v) if v < 0.8 else gap + (reach - gap) * 0.2 * (1 - math.sin((v - 0.8) / 0.2 * math.pi / 2))
+                curl = max(0, (v - 0.8) / 0.2)
+                out = 0.0058 - layer * 0.0013 + 0.0010 * math.sin(v * math.pi) + 0.0005 * ripple(u, layer) * v - 0.0040 * (1 - math.cos(curl * math.pi / 2))
+                return front - out, y + up * (u - 0.5) * 2 * half, slot + up * (far + 0.0006 * ripple(u, layer + 3) * v)
+
+            tissue_sheet(folded, 2 * half, reach, 36, 24)
+
+    drop, hang = (0.054, 74) if pulled else (0.043, 40)
+    crumple = [(local.uniform(-1, 1, 2), local.uniform(0, TAU), local.uniform(5, 13)) for _ in range(7)]
+    for ply in range(2):
+        length = drop - ply * 0.0050
+        steps = 60
+        path = [(0.0012, 0.0)]
+        for k in range(steps):
+            t = (k + 0.5) / steps
+            bend = 1 / (1 + math.exp(-(t - 0.30) * 17))
+            angle = math.radians(14 - (hang + 14) * bend + 16 * max(0, t - 0.72) / 0.28)
+            path.append((path[-1][0] + math.cos(angle) * length / steps, path[-1][1] + math.sin(angle) * length / steps))
+
+        def tongue(u, v, ply=ply, path=path):
+            out, rise = path[round(v * steps)]
+            across = 2 * u - 1
+            loose = min(1, v / 0.35)
+            folds = sum(abs(math.sin((a * across + b * v * 1.6) * f * 0.5 + p)) - 0.64 for (a, b), p, f in crumple) / 7
+            pinch = 0.0042 * loose * v * math.exp(-(across / 0.16) ** 2) + 0.0030 * v * v * abs(across) ** 3 * math.sin(phases[7] + across)
+            lift = loose * 0.0062 * folds + pinch
+            trim = 0.0016 * v * math.sin(2.2 * across + phases[6])
+            return front - out - lift * 0.75 + ply * 0.0011, y + across * (half - 0.0012) * (1 - 0.10 * v * v), slot + rise + lift * 0.55 + trim - ply * 0.0011
+
+        tissue_sheet(tongue, 2 * half, length, 48, 60)
 
 
 def crumpled_napkin(position, r):

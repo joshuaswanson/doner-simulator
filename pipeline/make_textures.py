@@ -124,6 +124,23 @@ def steel():
     save("steel_nor", normal_from(brush * 0.11, 0.6))
 
 
+def polished():
+    n = 1024
+    brush = noise(n, 0.6, stretch=(1, 0.012))
+    smudge = smoothstep(0.4, 1.8, noise(n, 2.6, low=2))
+    save_rough("polished_rough", np.clip(0.125 + 0.018 * brush + 0.035 * smudge, 0.08, 0.3), 1.0)
+    save("polished_nor", normal_from(brush * 0.02, 0.5))
+
+
+def tissue():
+    n, dots = 512, 14
+    v, u = np.mgrid[0:n, 0:n] / n * dots
+    offset = 0.5 * (np.floor(v) % 2)
+    away = np.hypot((u + offset) % 1 - 0.5, v % 1 - 0.5)
+    fibres = noise(n, 1.1, low=6)
+    save("tissue_nor", normal_from(-3.2 * smoothstep(0.34, 0.12, away) + 0.35 * fibres, 0.6))
+
+
 def granite():
     n = 1024
     base = 0.055 + 0.02 * noise(n, 1.0)
@@ -254,6 +271,6 @@ def rubber_and_plaster():
 
 
 if __name__ == "__main__":
-    for make in [floor, wall_tile, ceiling, steel, granite, doner_meat, bread, veg_atlas, sauces, rubber_and_plaster]:
+    for make in [floor, wall_tile, ceiling, steel, polished, tissue, granite, doner_meat, bread, veg_atlas, sauces, rubber_and_plaster]:
         if len(sys.argv) == 1 or make.__name__ in sys.argv[1:]:
             make()

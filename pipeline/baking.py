@@ -17,7 +17,7 @@ OUT.mkdir(parents=True, exist_ok=True)
 options = sys.argv[sys.argv.index("--") + 1:] if "--" in sys.argv else []
 PREVIEW = "preview" in options
 VERTEX_RANGE = 16.0
-THIN = {"paper", "br_denim", "br_plaid", "br_orange", "br_bill_power", "br_bill_dunning", "br_bill_meat", "br_receipt", "br_news"}
+THIN = {"paper", "tissue", "br_denim", "br_plaid", "br_orange", "br_bill_power", "br_bill_dunning", "br_bill_meat", "br_receipt", "br_news"}
 TOUCHING = 0.006
 
 started = time.time()
