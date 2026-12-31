@@ -3,7 +3,7 @@ import { SwingDoor } from './door.js';
 
 const REACH = 1.7;
 const FRONT = -6.702;
-const CABINETS = [{ name: 'left', x: 2.98, angle: 1.72 }, { name: 'right', x: 3.76, angle: 1.50 }];
+export const CABINETS = [{ name: 'left', x: 2.98, angle: 1.72 }, { name: 'right', x: 3.76, angle: 1.50 }];
 
 /** The two glass-fronted drinks fridges. */
 export class Fridges {

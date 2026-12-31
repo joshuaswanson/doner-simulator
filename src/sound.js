@@ -108,15 +108,22 @@ export class Ambience {
     this.burst(position, { type: 'bandpass', from: opening ? 420 : 560, to: opening ? 640 : 380, volume: 0.10, attack: 0.2, hold: 0.25, release: 0.4, Q: 9 });
   }
 
-  faucet(position, running) {
+  faucet(name, position, running) {
     if (!this.context) return;
-    if (!this.tap) {
-      const source = new AudioBufferSourceNode(this.context, { buffer: this.white, loop: true });
-      this.tap = new GainNode(this.context, { gain: 0 });
-      source.connect(new BiquadFilterNode(this.context, { type: 'bandpass', frequency: 1900, Q: 0.5 })).connect(this.tap).connect(this.panner(position.toArray()));
-      source.start();
-    }
-    this.tap.gain.setTargetAtTime(running ? 0.30 : 0, this.context.currentTime, running ? 0.10 : 0.05);
+    this.held(name, position, 'bandpass', 1900, 0.5).setTargetAtTime(running ? 0.30 : 0, this.context.currentTime, running ? 0.10 : 0.05);
+  }
+
+  /** Water drumming on sheet steel. */
+  steelSink(position, running) {
+    if (!this.context) return;
+    this.faucet('sink', position, running);
+    this.held('drumming', position, 'bandpass', 620, 3).setTargetAtTime(running ? 0.34 : 0, this.context.currentTime, running ? 0.10 : 0.05);
+  }
+
+  clink(position, volume) {
+    if (!this.context) return;
+    this.burst(position, { type: 'bandpass', from: 2900, to: 2300, volume: 0.42 * volume, attack: 0.002, hold: 0.004, release: 0.07, Q: 8 });
+    this.pat(position, volume);
   }
 
   /** A looping noise that is only heard while its level is raised. */

@@ -16,7 +16,6 @@ const COLUMNS = [
 ];
 const SPARE = 8;
 const BOARD = new THREE.Vector3(0.42, 0.9355, -3.70);
-const BIN = new THREE.Vector3(2.795, 0.60, -7.175);
 const HELD = new THREE.Vector3(0, -0.175, -0.40);
 const HELD_ASIDE = new THREE.Vector3(-0.175, -0.155, -0.40);
 
@@ -36,8 +35,8 @@ function pickBox(size, centre) {
 
 /** Everything done with bread: taking it from a pile, toasting it in the oven, and slicing it open on the board. */
 export class Kitchen {
-  constructor({ scene, camera, model, ovenParts, ambience, rightHandBusy }) {
-    Object.assign(this, { camera, ambience, rightHandBusy });
+  constructor({ scene, camera, model, ovenParts, ambience, rightHandBusy, handTaken }) {
+    Object.assign(this, { camera, ambience, rightHandBusy, handTaken });
     this.steam = new Steam(scene);
     this.oven = new Oven(scene, ovenParts, ambience, this.steam);
     this.knife = new BreadKnife(scene, camera, model, ambience);
@@ -52,14 +51,12 @@ export class Kitchen {
     this.hand = null;
     this.aside = 0;
     this.onBoard = null;
-    this.discarded = [];
     this.aim = new THREE.Vector2();
     this.cutting = false;
     this.caster = new THREE.Raycaster();
     this.boxes = {
       board: pickBox([0.40, 0.06, 0.40], new THREE.Vector3(0.40, 0.935, -3.70)),
       oven: pickBox([0.51, 0.37, 0.43], new THREE.Vector3(0.304, 1.10, -2.36)),
-      bin: pickBox([0.30, 0.68, 0.38], new THREE.Vector3(2.795, 0.34, -7.18)),
       loaf: new THREE.Mesh(new THREE.BoxGeometry(0.19, 0.045, 0.19)),
     };
     this.frustum = new THREE.Frustum();
@@ -116,7 +113,7 @@ export class Kitchen {
   }
 
   columnTarget(column) {
-    if (!this.hand && column.loaves.length) {
+    if (!this.hand && !this.handTaken() && column.loaves.length) {
       return { loaf: column.loaves.at(-1), act: () => { this.hold(column.loaves.pop()); this.arrange(column); } };
     }
     if (this.hand?.raw && column.loaves.length < 6) {
@@ -140,7 +137,7 @@ export class Kitchen {
       } };
     }
     if (this.knife.held && loaf.slit < 1) return { loaf, press: (pointer) => { this.aim.copy(pointer); this.cutting = true; } };
-    return this.hand ? null : { loaf, act: () => { this.onBoard = null; this.hold(loaf); } };
+    return this.hand || this.handTaken() ? null : { loaf, act: () => { this.onBoard = null; this.hold(loaf); } };
   }
 
   ovenTarget(ray) {
@@ -153,7 +150,7 @@ export class Kitchen {
       const slot = point && oven.freeSlot(point);
       return slot ? { door: false, act: () => oven.place(this.letGo(), slot) } : toggle;
     }
-    if (pointed && !oven.fresh) return { loaf: pointed.loaf, act: () => { const { loaf } = pointed; oven.remove(loaf); this.hold(loaf); } };
+    if (pointed && !oven.fresh && !this.handTaken()) return { loaf: pointed.loaf, act: () => { const { loaf } = pointed; oven.remove(loaf); this.hold(loaf); } };
     return toggle;
   }
 
@@ -182,7 +179,6 @@ export class Kitchen {
       [this.boxes.oven, () => this.ovenTarget(ray)],
       [this.oven.doorBox, () => this.ovenTarget(ray)],
       [this.knife.box, () => this.knifeTarget()],
-      [this.boxes.bin, () => this.hand && { act: () => this.discard() }],
     ];
     if (this.onBoard) candidates.push([this.loafBox(new THREE.Vector3(BOARD.x, BOARD.y + 0.02, BOARD.z)), () => this.boardTarget()]);
     let nearest = null;
@@ -205,11 +201,15 @@ export class Kitchen {
     return Boolean(door && this.hit(this.oven.doorBox, ray));
   }
 
-  discard() {
+  /** Gives up what is in the hand to be thrown away. */
+  handOver() {
     const loaf = this.letGo();
-    loaf.goal.position.copy(BIN).y = 0.80;
     loaf.goal.quaternion.setFromEuler(new THREE.Euler(Math.PI / 2, 0, 0));
-    this.discarded.push(loaf);
+    return { thing: loaf, gone: () => {
+      loaf.lay(0, -5, 0);
+      loaf.settle();
+      this.spare.push(loaf);
+    } };
   }
 
   release() {
@@ -248,17 +248,6 @@ export class Kitchen {
       const far = this.hand.position.distanceTo(goal.position);
       this.hand.stiffness = THREE.MathUtils.lerp(this.hand.stiffness, far < 0.05 ? 26 : 12, 1 - Math.exp(-6 * dt));
     }
-
-    for (const thrown of this.discarded) {
-      if (thrown.position.y > 0.74 && thrown.position.distanceTo(thrown.goal.position) < 0.05) thrown.goal.position.y = 0.30;
-      else if (thrown.position.y < 0.36) {
-        this.ambience.pat(BIN, 1.4);
-        thrown.lay(0, -5, 0);
-        thrown.settle();
-        this.spare.push(thrown);
-      }
-    }
-    this.discarded = this.discarded.filter((thrown) => thrown.position.y > -1);
 
     for (const hot of this.batch.loaves) {
       if (hot.heat > 0.05 && !this.oven.loaves.includes(hot) && Math.random() < dt * 7 * hot.heat) {
