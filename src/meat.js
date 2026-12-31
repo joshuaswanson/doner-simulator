@@ -5,6 +5,8 @@ const UP = 256;
 const CORE_RADIUS = 0.052;
 const SLICE = 0.0026;
 const DEEPEST_GROOVE = 0.012;
+const THINNEST = 0.0007;
+const SHOULDER = { reach: 1.7, step: 0.003, rise: 0.32 };
 const PASS_GAP_SECONDS = 1.2;
 const UNCUT = 1;
 const REBROWN_SECONDS = 140;
@@ -148,16 +150,16 @@ export class MeatSurface {
     return count ? depth / count : 0;
   }
 
-  /** Cuts every cell standing proud of the flat blade; returns the removed volume in cubic centimetres. */
+  /** Cuts whatever the blade passes over, following it into hollows, and lets the edges of a deep groove fall in; returns the removed volume in cubic centimetres. */
   shave(angle, y, time) {
     const { radius, depth, slope } = this.contact(angle, y, time);
     const room = this.depthBeside(angle, y) + DEEPEST_GROOVE - depth;
-    const wanted = Math.max(radius - THREE.MathUtils.clamp(room, 0, SLICE), CORE_RADIUS);
+    const wanted = Math.max(radius - THREE.MathUtils.clamp(room, THINNEST, SLICE), CORE_RADIUS);
     this.plane = this.plane === null || Math.abs(this.plane - wanted) > 0.03 ? radius : THREE.MathUtils.lerp(this.plane, wanted, 0.25);
     const local = angle - this.mesh.rotation.y;
     const spread = Math.asin(Math.min(0.95, BLADE_RADIUS / Math.max(this.plane, BLADE_RADIUS + 0.005)));
     const columns = Math.ceil((spread / (Math.PI * 2)) * AROUND);
-    const rows = Math.ceil((BLADE_RADIUS / this.height) * UP);
+    const rows = Math.ceil(((BLADE_RADIUS * SHOULDER.reach) / this.height) * UP);
     const cellHeight = this.height / UP;
     let removed = 0;
     for (let dr = -rows; dr <= rows; dr++) {
@@ -167,13 +169,16 @@ export class MeatSurface {
       for (let dc = -columns; dc <= columns; dc++) {
         const offset = (dc / AROUND) * Math.PI * 2;
         const across = Math.tan(offset) * this.plane;
-        if (across * across + up * up > BLADE_RADIUS * BLADE_RADIUS) continue;
+        const beyond = Math.hypot(across, up) - BLADE_RADIUS;
+        if (beyond > 0 && (Math.abs(across) > BLADE_RADIUS * 0.5 || Math.abs(up) < BLADE_RADIUS * 0.8)) continue;
         const cell = this.cell(local + offset, v);
         this.passStart[cell] = this.uncutThisPass(cell, time);
         this.lastTouched[cell] = time;
         const before = Math.min(this.raw[cell], this.limit[cell]);
-        const after = Math.max(CORE_RADIUS, (this.plane + slope * up) / Math.cos(offset));
-        if (room <= 0 || after >= before - 0.0002) continue;
+        const flat = (this.plane + slope * up) / Math.cos(offset);
+        const pressed = beyond < -BLADE_RADIUS * 0.12 ? this.passStart[cell] - THINNEST : Infinity;
+        const after = Math.max(CORE_RADIUS, beyond > 0 ? flat + SHOULDER.step + beyond * SHOULDER.rise : Math.min(flat, pressed));
+        if (after >= before - 0.0002) continue;
         removed += (before - after) * cellHeight * before * ((Math.PI * 2) / AROUND) * 1e6;
         this.limit[cell] = after;
         this.cutAt[cell] = time;
