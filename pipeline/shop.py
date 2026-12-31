@@ -648,14 +648,6 @@ def jar(position, r, h):
     lathe("vtx", "chrome", [(r + 0.002, h), (r + 0.002, h + 0.014), (r - 0.004, h + 0.018), (0, h + 0.018)], position, 32)
 
 
-def tea_glass(position):
-    outline = [(0, 0.001), (0.018, 0.001), (0.021, 0.012), (0.0175, 0.036), (0.0235, 0.066), (0.024, 0.074)]
-    lathe("vtx", "ceramic", [(0, 0), (0.030, 0), (0.044, 0.006), (0.044, 0.008), (0.030, 0.004), (0, 0.004)], position, 32)
-    lifted = (position[0], position[1], position[2] + 0.006)
-    lathe("glass", "glass", outline, lifted, 24)
-    lathe("vtx", "tea", [(0, 0.004), (0.0165, 0.004), (0.0195, 0.013), (0.016, 0.036), (0.0205, 0.058), (0, 0.058)], lifted, 24)
-
-
 def table_sign(material, position, w, h):
     x, y, z = position
     lean = Matrix.Translation(position) @ Matrix.Rotation(math.radians(-14), 4, "Y")
@@ -934,8 +926,6 @@ def table(y, messy):
         shreds("vtx", "red_cabbage", (x - 0.17, y - 0.07, z + 0.006), (0.05, 0.05), 0.001, 9, 0.035, 0.003, 0.002, fill=False)
         crumpled_napkin((x - 0.18, y - 0.10, z + 0.022), 0.032)
     else:
-        saucer = (x - 0.16, y + 0.10, z)
-        tea_glass(saucer)
         crumpled_napkin((x + 0.02, y + 0.20, z + 0.018), 0.026)
         place("potted_plant_04", (4.42, y + 0.24, z), 40, 0.62)
 
