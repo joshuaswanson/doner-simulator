@@ -197,6 +197,9 @@ def ceiling():
             rotate=(28, "X"))
 
 
+MEAT_TILE = 0.74
+
+
 def meat_profile(top, middle, bottom, height):
     t = np.linspace(0, 1, 140)
     radius = np.interp(t, [0, 0.06, 0.5, 0.88, 1], [bottom * 0.93, bottom, middle, top, top * 0.92])
@@ -208,7 +211,8 @@ def doner(name, group, center, top, middle, bottom, height, facets, seed):
     local = np.random.default_rng(seed)
     z, radius = meat_profile(top, middle, bottom, height)
     relief = np.load(GENERATED / "meat_height.npy")
-    columns, rows = 220, 260
+    columns, rows = 300, 400
+    turned, raised = local.random(2)
     heights = np.interp(np.linspace(0, 1, rows + 1), z / height, radius)
     angles = np.arange(columns + 1) / columns * TAU
     cuts = local.uniform(0, TAU, facets)
@@ -220,8 +224,9 @@ def doner(name, group, center, top, middle, bottom, height, facets, seed):
         for a, d in zip(cuts, depth):
             c = np.cos(angles - a - 0.12 * math.sin(vertical[j] * 5 + a))
             cut = np.where(c > 0.2, np.minimum(cut, d / np.maximum(c, 0.2)), cut)
-        row = relief[int((1 - vertical[j]) * height * 0.95 * 511) % 512, (np.arange(columns + 1) * 512 // columns) % 512]
-        r = heights[j] * cut + (row - 0.55) * 0.030 * min(1, heights[j] / 0.08)
+        across = np.arange(columns + 1) / columns + turned
+        row = relief[int((1 - vertical[j] * height / MEAT_TILE - raised) % 1 * len(relief)), (across * relief.shape[1]).astype(int) % relief.shape[1]]
+        r = heights[j] * cut + row * 1.5 * min(1, heights[j] / 0.08)
         zed = vertical[j] * height
         vertices += [(r[i] * math.cos(angles[i]), r[i] * math.sin(angles[i]), zed) for i in range(columns + 1)]
     stride = columns + 1
@@ -230,7 +235,8 @@ def doner(name, group, center, top, middle, bottom, height, facets, seed):
         for i in range(columns):
             a = j * stride + i
             faces.append((a, a + 1, a + stride + 1, a + stride))
-            u0, u1, v0, v1 = i / columns, (i + 1) / columns, vertical[j] * height * 0.95, vertical[j + 1] * height * 0.95
+            u0, u1 = i / columns + turned, (i + 1) / columns + turned
+            v0, v1 = (vertical[k] * height / MEAT_TILE + raised for k in (j, j + 1))
             uvs += [(u0, v0), (u1, v0), (u1, v1), (u0, v1)]
     vertices += [(0, 0, 0), (0, 0, height)]
     for i in range(columns):

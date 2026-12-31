@@ -2,8 +2,8 @@ import * as THREE from 'three';
 import { inHandDepth, inHandHead, inHandUniforms } from './inhand.js';
 import { bendGlsl } from './limp.js';
 
-const PER_SHAPE = 500;
-const SHAPES = 3;
+const PER_SHAPE = 250;
+const SHAPES = 6;
 const GRID = 56;
 const GRAVITY = 9.81;
 export const PAN = { x0: 0.17, x1: 0.625, halfDepth: 0.245, y: 0.957 };
@@ -24,18 +24,18 @@ function flakeGeometry(seed) {
     let state = seed * 7919 + 13;
     return () => ((state = (state * 16807) % 2147483647) / 2147483647);
   })();
-  const along = 32;
-  const across = 8;
-  const [bend, twist, wave] = [(random() - 0.5) * 1.1 + 0.75, (random() - 0.5) * 1.1, random() * 6];
+  const along = 40;
+  const across = 10;
+  const [bend, twist, wave, pleat] = [(random() - 0.5) * 1.1 + 0.75, (random() - 0.5) * 1.3, random() * 6, 0.5 + random()];
   const [swell, sway] = [random() * 6, random() * 6];
   const torn = () => {
     const [a, b, c] = [random() * 6, random() * 6, random() * 6];
-    return (t) => 0.10 * Math.sin(a + t * 17) + 0.07 * Math.sin(b + t * 41) + 0.05 * Math.sin(c + t * 73) + (random() - 0.5) * 0.10;
+    return (t) => 0.17 * Math.sin(a + t * 13) + 0.10 * Math.sin(b + t * 37) + 0.06 * Math.sin(c + t * 71) + (random() - 0.5) * 0.16;
   };
   const edges = [torn(), torn()];
   const outline = Array.from({ length: along + 1 }, (_, i) => {
     const t = i / along;
-    const width = 0.0072 * Math.sin(Math.PI * (0.03 + 0.94 * t)) ** 0.45 * (0.96 + 0.20 * Math.sin(swell + t * 7.5));
+    const width = 0.0080 * Math.sin(Math.PI * (0.03 + 0.94 * t)) ** 0.45 * (0.90 + 0.24 * Math.sin(swell + t * 6.5));
     return { left: width * (1 + edges[0](t)), right: width * (1 + edges[1](t)), shift: 0.0018 * Math.sin(sway + t * 6) };
   });
   const positions = [];
@@ -54,12 +54,12 @@ function flakeGeometry(seed) {
         const s = (j / across - 0.5) * 2;
         const z = s * (s < 0 ? left : right) + shift;
         const tapered = Math.min(1, (0.5 - Math.abs(t)) * 9 + 0.12);
-        const thickness = 0.0017 * Math.sqrt(1 - s * s * 0.97) * tapered * side;
+        const thickness = 0.0013 * Math.sqrt(1 - s * s * 0.97) * (1 + 0.35 * Math.sin(sway + t * 9 + s)) * tapered * side;
         const lumps = side * 0.00035 * Math.sin(t * 34 + s * 3 + wave) * Math.sin(s * 5 + t * 19) * (1 - s * s);
-        const curl = 0.0022 * s * s + 0.0016 * Math.sin(wave + t * 11 + s * 2) + 0.0008 * s * Math.sin(sway + t * 31);
+        const curl = 0.0022 * s * s + 0.0019 * pleat * Math.sin(wave + t * 12 + s * 2.4) + 0.0008 * s * Math.sin(sway + t * 31);
         const lift = radius * (1 - Math.cos(angle)) * Math.sign(bend) + curl + z * Math.sin(t * twist) + thickness + lumps;
-        const onRim = j % across === 0 || i % along === 0;
-        const inMiddle = i % 2 === 0 && j % 2 === 0;
+        const onRim = (j % across === 0 && i % 2 === 0) || (i % along === 0 && j % 2 === 0);
+        const inMiddle = i % 3 === 0 && j % 3 === 2;
         if (inMiddle || (onRim && side > 0)) touching.push(positions.length / 3);
         positions.push(radius * Math.sin(angle), lift, z * Math.cos(t * twist));
         spots.push(t, s);
@@ -94,17 +94,21 @@ const meatPattern = /* glsl */ `
     return mix( mix( hashed( i ), hashed( i + vec2( 1, 0 ) ), f.x ), mix( hashed( i + vec2( 0, 1 ) ), hashed( i + 1.0 ), f.x ), f.y );
   }
   float cloudy( vec2 p ) { return 0.55 * grainy( p ) + 0.30 * grainy( p * 2.3 + 7.0 ) + 0.15 * grainy( p * 5.1 + 19.0 ); }
-  vec3 roughened( vec3 surface, vec3 facing, float height ) {
-    vec3 across = dFdx( surface ), up = dFdy( surface );
-    vec3 r1 = cross( up, facing ), r2 = cross( facing, across );
-    float det = dot( across, r1 );
-    return normalize( abs( det ) * facing - sign( det ) * ( dFdx( height ) * r1 + dFdy( height ) * r2 ) );
+  uniform sampler2D crustFace, crustRelief, cutFace, cutRelief;
+  vec3 bumped( vec3 surface, vec3 facing, vec2 at, vec2 bumps ) {
+    vec3 q0 = dFdx( surface ), q1 = dFdy( surface );
+    vec2 st0 = dFdx( at ), st1 = dFdy( at );
+    vec3 q1perp = cross( q1, facing ), q0perp = cross( facing, q0 );
+    vec3 T = q1perp * st0.x + q0perp * st1.x, B = q1perp * st0.y + q0perp * st1.y;
+    float det = max( dot( T, T ), dot( B, B ) );
+    return normalize( ( T * bumps.x + B * bumps.y ) * ( det == 0.0 ? 0.0 : inversesqrt( det ) ) + facing );
   }`;
 
-function flakeMaterial() {
+function flakeMaterial({ crust, crustRelief, face, relief }) {
+  const skins = { crustFace: { value: crust }, crustRelief: { value: crustRelief }, cutFace: { value: face }, cutRelief: { value: relief } };
   const material = new THREE.MeshStandardMaterial({ roughness: 0.5, envMapIntensity: 0 });
   material.onBeforeCompile = (shader) => {
-    Object.assign(shader.uniforms, inHandUniforms);
+    Object.assign(shader.uniforms, inHandUniforms, skins);
     shader.vertexShader = shader.vertexShader
       .replace('#include <common>', `#include <common>\n${inHandHead}\n${bendGlsl}\nattribute vec3 flex; attribute float carried; attribute float crust; attribute vec2 spot; attribute vec4 glow; attribute float tone; varying float vCrust; varying vec4 vGlow; varying float vTone; varying vec2 vSpot;`)
       .replace('#include <beginnormal_vertex>', /* glsl */ `#include <beginnormal_vertex>
@@ -116,41 +120,39 @@ function flakeMaterial() {
     shader.fragmentShader = shader.fragmentShader
       .replace('#include <common>', `#include <common>\n${meatPattern}`)
       .replace('#include <map_fragment>', /* glsl */ `
-        vec2 onMeat = vec2( vSpot.x * 6.0 + vTone * 40.0, vSpot.y * 1.3 + vTone * 17.0 + vCrust * 5.0 );
-        float blotch = cloudy( onMeat * 1.7 );
-        float wander = grainy( onMeat * vec2( 1.1, 0.8 ) ) * 1.4;
-        float fibre = 0.60 * grainy( vec2( onMeat.x * 1.4, ( onMeat.y + wander ) * 11.0 ) ) + 0.40 * grainy( vec2( onMeat.x * 4.0, ( onMeat.y + wander ) * 27.0 ) );
-        float rim = smoothstep( 0.62, 1.05, max( abs( vSpot.y ), abs( vSpot.x ) * 2.0 ) + ( blotch - 0.5 ) * 0.9 );
-        float browned = clamp( vCrust * ( 1.9 * blotch - 0.35 + 0.35 * vTone ) + rim * 0.85, 0.0, 1.0 );
-        float fat = smoothstep( 0.66, 0.78, grainy( vec2( onMeat.x * 0.9, ( onMeat.y + wander * 0.5 ) * 3.2 ) + 9.0 ) ) * ( 1.0 - 0.8 * browned );
-        float spice = smoothstep( 0.80, 0.88, grainy( onMeat * vec2( 8.0, 7.0 ) ) );
-        float juice = smoothstep( 0.42, 0.64, cloudy( onMeat * 1.2 + 30.0 ) );
-        vec3 inner = mix( vec3( 0.36, 0.175, 0.095 ), vec3( 0.74, 0.47, 0.30 ), fibre );
-        vec3 seared = mix( vec3( 0.070, 0.027, 0.012 ), vec3( 0.44, 0.185, 0.070 ), clamp( fibre * 0.7 + blotch * 0.8 - 0.25, 0.0, 1.0 ) );
-        diffuseColor.rgb = mix( inner, seared, browned );
-        diffuseColor.rgb = mix( diffuseColor.rgb, vec3( 0.80, 0.60, 0.40 ), fat * 0.65 );
-        diffuseColor.rgb = mix( diffuseColor.rgb, vTone > 0.5 ? vec3( 0.30, 0.050, 0.012 ) : vec3( 0.045, 0.024, 0.014 ), spice * 0.7 );
-        diffuseColor.rgb *= 1.0 - 0.18 * juice;`)
-      .replace('#include <roughnessmap_fragment>', 'float roughnessFactor = mix( 0.66, 0.20, juice * ( 0.6 + 0.4 * fibre ) );')
+        vec2 inMillimetres = vec2( vSpot.x * 42.0, vSpot.y * 8.0 );
+        vec2 onCrust = inMillimetres / vec2( 1150.0, 740.0 ) + vec2( vTone * 7.31, vTone * 3.77 );
+        vec2 onCut = inMillimetres / vec2( 575.0, 359.0 ) + vec2( vTone * 5.13, vTone * 9.41 );
+        vec3 section = texture2D( cutRelief, onCut ).rgb;
+        float blotch = cloudy( inMillimetres * 0.16 + vTone * 40.0 );
+        float rim = smoothstep( 0.70, 1.02, max( abs( vSpot.y ), abs( vSpot.x ) * 2.0 ) + ( blotch - 0.5 ) * 0.5 );
+        float browned = clamp( vCrust * smoothstep( 0.18, 0.34, blotch + 0.22 * vTone ) + rim * 0.55, 0.0, 1.0 );
+        vec3 inner = texture2D( cutFace, onCut ).rgb;
+        vec3 seared = texture2D( crustFace, onCrust ).rgb;
+        float juice = smoothstep( 0.46, 0.72, cloudy( inMillimetres * 0.22 + 30.0 + vTone * 17.0 ) );
+        diffuseColor.rgb = mix( inner * mix( vec3( 1.0 ), vec3( 0.86, 0.70, 0.56 ), 0.35 + 0.5 * vTone ), seared, browned );
+        diffuseColor.rgb *= ( 0.35 + 0.65 * section.b ) * ( 1.0 - 0.16 * juice );`)
+      .replace('#include <roughnessmap_fragment>', 'float roughnessFactor = mix( 0.62, 0.24, juice );')
       .replace('#include <normal_fragment_maps>', /* glsl */ `#include <normal_fragment_maps>
-        float closeUp = 1.0 - smoothstep( 0.25, 0.9, max( fwidth( onMeat.x ) * 4.0, fwidth( onMeat.y ) * 11.0 ) );
-        normal = roughened( - vViewPosition, normal, closeUp * ( 0.00042 * fibre + 0.00075 * blotch + 0.00025 * spice ) );`)
+        vec2 bumps = mix( section.xy, texture2D( crustRelief, onCrust ).xy, browned ) * 2.0 - 1.0;
+        normal = bumped( - vViewPosition, normal, inMillimetres, bumps * 1.15 );`)
       .replace('#include <lights_fragment_maps>', /* glsl */ `
         float facing = dot( normal, normalize( ( viewMatrix * vec4( 0.0, 1.0, 0.0, 0.0 ) ).xyz ) );
         float buried = vGlow.a * ( 0.58 + 0.46 * facing );
-        irradiance += vGlow.rgb * PI * buried;
+        float grazing = 1.0 - abs( dot( normal, geometryViewDir ) );
+        irradiance += vGlow.rgb * PI * buried * mix( vec3( 1.0 ), vec3( 1.35, 0.86, 0.62 ), rim * 0.5 + grazing * 0.35 );
         vec3 lamp = normalize( geometryViewDir + normalize( ( viewMatrix * vec4( 0.25, 1.0, 0.0, 0.0 ) ).xyz ) );
         vec3 heat = normalize( geometryViewDir + normalize( ( viewMatrix * vec4( -1.0, 0.35, 0.25, 0.0 ) ).xyz ) );
         float sheen = pow( max( dot( normal, lamp ), 0.0 ), mix( 14.0, 60.0, juice ) ) + 0.5 * pow( max( dot( normal, heat ), 0.0 ), mix( 14.0, 50.0, juice ) );
-        radiance += vGlow.rgb * buried * ( 0.35 + mix( 2.0, 15.0, juice ) * sheen );`);
+        radiance += vGlow.rgb * buried * ( 0.35 + mix( 1.0, 13.0, juice ) * sheen );`);
   };
   return material;
 }
 
 /** Strips of cut meat: they tumble off the blade, bounce off the cone and settle on a growing heap. */
 export class Flakes {
-  constructor(scene) {
-    const material = flakeMaterial();
+  constructor(scene, skins) {
+    const material = flakeMaterial(skins);
     material.side = THREE.DoubleSide;
     this.shapes = Array.from({ length: SHAPES }, (_, i) => {
       const mesh = new THREE.InstancedMesh(flakeGeometry(i + 1), material, PER_SHAPE);

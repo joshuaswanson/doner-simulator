@@ -152,38 +152,6 @@ def granite():
     save_rough("granite_rough", 0.16 + 0.05 * smoothstep(0, 2, noise(n, 2.2)))
 
 
-def doner_meat():
-    n = 2048
-    v = np.arange(n)[:, None] / n
-    warp = noise(n, 3.0, stretch=(1, 0.8)) * 0.010 + noise(n, 2.2, low=5) * 0.0035
-    layers = 46
-    phase = (v + warp) * layers
-    index = np.floor(phase).astype(int) % layers
-    frac = phase - np.floor(phase)
-    ridge = np.sin(np.pi * frac) ** 0.55
-    layer_bias = rng.standard_normal(layers)[index]
-    fibre = noise(n, 1.3, stretch=(1, 0.35), low=12)
-    chunk = noise(n, 2.1, low=4)
-    height = 0.55 * ridge + 0.10 * layer_bias + 0.16 * chunk + 0.07 * fibre
-    height = (height - height.min()) / (height.max() - height.min())
-    roast = np.clip(0.42 + 0.20 * noise(n, 2.4, stretch=(0.7, 1)) + 0.14 * layer_bias + 0.9 * (height - 0.5) + 0.08 * fibre, 0, 1)
-    stops = np.array([0, 0.22, 0.45, 0.65, 0.82, 1.0])
-    colors = np.array([[0.40, 0.235, 0.15], [0.56, 0.335, 0.20], [0.54, 0.285, 0.135],
-                       [0.42, 0.195, 0.08], [0.255, 0.105, 0.045], [0.10, 0.048, 0.028]])
-    color = np.stack([np.interp(roast, stops, colors[:, c]) for c in range(3)], -1)
-    fat = smoothstep(1.35, 2.1, noise(n, 1.8, stretch=(1.6, 0.5), low=8)) * (1 - smoothstep(0.6, 0.85, roast))
-    color = lerp(color, [0.70, 0.53, 0.34], fat * 0.7)
-    crevice = 1 - smoothstep(0.1, 0.55, ridge)
-    color = color * (1 - 0.62 * crevice)[..., None]
-    pepper = smoothstep(2.6, 3.0, noise(n, 0.9, low=60))
-    color = lerp(color, [0.09, 0.04, 0.02], pepper * 0.8)
-    grease = smoothstep(-0.5, 1.4, noise(n, 2.0, low=5))
-    save("meat_diff", color * 1.38)
-    save_rough("meat_rough", np.clip(0.62 - 0.30 * grease + 0.08 * fibre, 0.24, 0.9))
-    save("meat_nor", normal_from(ndimage.gaussian_filter(height, 1.2, mode="wrap") * 30, 0.55))
-    np.save(OUT / "meat_height.npy", ndimage.zoom(ndimage.gaussian_filter(height, 3, mode="wrap"), 0.25, order=1).astype(np.float32))
-
-
 def bread():
     n = 1024
     yy, xx = np.mgrid[0:n, 0:n] / n - 0.5
@@ -271,6 +239,6 @@ def rubber_and_plaster():
 
 
 if __name__ == "__main__":
-    for make in [floor, wall_tile, ceiling, steel, polished, tissue, granite, doner_meat, bread, veg_atlas, sauces, rubber_and_plaster]:
+    for make in [floor, wall_tile, ceiling, steel, polished, tissue, granite, bread, veg_atlas, sauces, rubber_and_plaster]:
         if len(sys.argv) == 1 or make.__name__ in sys.argv[1:]:
             make()

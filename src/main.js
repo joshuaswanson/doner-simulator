@@ -69,11 +69,21 @@ const exr = new EXRLoader();
 const models = new GLTFLoader().setDRACOLoader(new DRACOLoader().setDecoderPath(`${import.meta.env.BASE_URL}draco/`));
 const json = new THREE.FileLoader().setResponseType('json');
 const binary = new THREE.FileLoader().setResponseType('arraybuffer');
+const bitmaps = new THREE.ImageBitmapLoader().setOptions({ colorSpaceConversion: 'none', ...(HANDHELD && { resizeWidth: 2048, resizeQuality: 'high' }) });
 const load = (loader, url) => splash.load(loader, url, ASSET_SIZES[url.slice(COMMON.length + 1)]);
 
 async function loadLight(name) {
   const texture = await load(exr, `${ASSETS}/light_${name}.exr`);
   texture.minFilter = texture.magFilter = THREE.LinearFilter;
+  return texture;
+}
+
+async function loadCutMeat(kind, colorSpace) {
+  const texture = new THREE.CanvasTexture(await load(bitmaps, `${COMMON}/meat_cut_${kind}.webp`));
+  texture.wrapS = texture.wrapT = THREE.RepeatWrapping;
+  texture.flipY = false;
+  texture.colorSpace = colorSpace;
+  texture.anisotropy = HANDHELD ? 4 : 16;
   return texture;
 }
 
@@ -85,7 +95,7 @@ function asGltfLightmap(texture) {
 }
 
 async function loadShop() {
-  const [gltf, shellLight, fixtureLight, streetLight, kalbLight, haehnchenLight, street, slicer, colliders, washroomLight, washroom, shapes, bread, backroomLight, backroom, extinguisher, bareShell, bareFixtures, bareWashroom, bareBackroom, shopProps, washroomProps, backroomProps] = await Promise.all([
+  const [gltf, shellLight, fixtureLight, streetLight, kalbLight, haehnchenLight, street, slicer, colliders, washroomLight, washroom, shapes, bread, backroomLight, backroom, extinguisher, bareShell, bareFixtures, bareWashroom, bareBackroom, shopProps, washroomProps, backroomProps, , cutFace, cutRelief] = await Promise.all([
     load(models, `${ASSETS}/shop.glb`),
     loadLight('shell'),
     loadLight('fix'),
@@ -93,7 +103,7 @@ async function loadShop() {
     loadLight('spit_kalb'),
     loadLight('spit_haehnchen'),
     load(models, `${ASSETS}/street.glb`),
-    load(models, `${COMMON}/slicer.glb`),
+    load(models, `${ASSETS}/slicer.glb`),
     load(json, `${COMMON}/colliders.json`),
     loadLight('wc'),
     load(models, `${ASSETS}/wc.glb`),
@@ -105,12 +115,15 @@ async function loadShop() {
     ...['shell', 'fix', 'wc', 'backroom'].map((name) => loadLight(`${name}_bare`)),
     ...['shop', 'wc', 'backroom'].map((name) => load(json, `${COMMON}/props_${name}.json`)),
     load(binary, `${COMMON}/light_volume.bin`).then(useLightVolume),
+    loadCutMeat('diff', THREE.SRGBColorSpace),
+    loadCutMeat('nor', THREE.NoColorSpace),
   ]);
   const lightmaps = { shell: asGltfLightmap(shellLight), fix: asGltfLightmap(fixtureLight), street: asGltfLightmap(streetLight), wc: asGltfLightmap(washroomLight), back: asGltfLightmap(backroomLight) };
   const bare = { shell: bareShell, fix: bareFixtures, wc: bareWashroom, back: bareBackroom };
   const loose = { shop: shopProps, washroom: washroomProps, backroom: backroomProps };
   const spitLights = { spit_kalb: kalbLight, spit_haehnchen: haehnchenLight };
-  return { shop: gltf.scene, street: street.scene, slicer: slicer.scene, washroom: washroom.scene, bread: bread.scene, backroom: backroom.scene, extinguisher: extinguisher.scene, shapes, lightmaps, bare, loose, spitLights, colliders };
+  const cutMeat = { face: cutFace, relief: cutRelief };
+  return { cutMeat, shop: gltf.scene, street: street.scene, slicer: slicer.scene, washroom: washroom.scene, bread: bread.scene, backroom: backroom.scene, extinguisher: extinguisher.scene, shapes, lightmaps, bare, loose, spitLights, colliders };
 }
 
 const GROUPS = /^(shell|fix|vtx|emit|glass|ovendoor|ovenglass|spit_\w+|street|streetvtx|streetemit|wc|wcvtx|wcemit|wcmirror|wcpump|wcflush(big|small)|door|back|backvtx|backemit|backdoor|backscreen|fridge(door|glass)(left|right)|(clock|back)(hour|minute|second))$/;
@@ -126,7 +139,7 @@ function sharpen(material) {
   }
 }
 
-function dressShop({ shop, lightmaps, bare, spitLights }) {
+function dressShop({ shop, lightmaps, bare, spitLights, cutMeat }) {
   const dressed = { spits: [], burners: [], elements: [], unmirrored: [], glass: [], small: [], broadcast: null };
   const glass = glassMaterial();
   const meshes = [];
@@ -187,7 +200,7 @@ function dressShop({ shop, lightmaps, bare, spitLights }) {
       }
     } else if (group in SPITS) {
       const { height, speed } = SPITS[group];
-      const surface = new MeatSurface(mesh, height, spitLights[group]);
+      const surface = new MeatSurface(mesh, height, spitLights[group], cutMeat);
       surface.speed = speed;
       useBakedLight(material, 'spit', { spit: surface.uniforms });
       dustable(material, mesh.position.clone());
@@ -435,13 +448,14 @@ for (const gesture of ['pointerdown', 'keydown']) addEventListener(gesture, () =
 const player = new Player(camera, assets.colliders, (running) => ambience.step(running));
 
 const surfaces = dressed.spits.map(({ surface }) => surface);
+const spitMeat = dressed.spits[0].mesh.material;
 const slicer = new Slicer({
   scene,
   camera,
   surfaces,
   ambience,
   model: assets.slicer,
-  flakes: new Flakes(scene),
+  flakes: new Flakes(scene, { ...assets.cutMeat, crust: spitMeat.map, crustRelief: spitMeat.normalMap }),
   environment: probes.staffMap.value,
 });
 const solids = new Solids([assets.shop, assets.washroom, assets.backroom], dressed.spits);

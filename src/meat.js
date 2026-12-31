@@ -16,7 +16,7 @@ export const BLADE_RADIUS = 0.05;
 
 /** The spit as a grid of radii: `raw` is the modelled crust, `limit` the furthest radius the blade has left standing. */
 export class MeatSurface {
-  constructor(mesh, height, lightTexture) {
+  constructor(mesh, height, lightTexture, { face, relief }) {
     this.mesh = mesh;
     this.height = height;
     this.axis = new THREE.Vector3().setFromMatrixPosition(mesh.matrixWorld);
@@ -35,6 +35,8 @@ export class MeatSurface {
       spitHeight: { value: height },
       cuts: { value: this.cuts },
       cutTime: { value: 0 },
+      cutFace: { value: face },
+      cutRelief: { value: relief },
     };
     for (let i = 0; i < AROUND * UP; i++) this.write(i);
     this.cuts.needsUpdate = true;
@@ -202,6 +204,8 @@ export class MeatSurface {
   }
 }
 
+const CUT_TILE = { around: 2, up: 0.359 };
+
 export const meatShader = {
   vertexHead: /* glsl */ `
     uniform sampler2D cuts;
@@ -227,35 +231,47 @@ export const meatShader = {
     if ( crust > 0.02 ) transformed.xz *= min( crust, stand ) / crust;`,
   fragmentHead: /* glsl */ `
     uniform sampler2D cuts;
+    uniform sampler2D cutFace;
+    uniform sampler2D cutRelief;
     uniform float cutTime;
     varying vec4 vMeat;
     float rawness = 0.0;
     float juice = 0.0;
+    float hollow = 1.0;
+    vec3 cutBumps = vec3( 0.0, 0.0, 1.0 );
     float mtHash( vec2 p ) { return fract( sin( dot( p, vec2( 127.1, 311.7 ) ) ) * 43758.5453 ); }
     float mtGrain( vec2 p ) { vec2 c = floor( p ), f = fract( p ); f = f * f * ( 3.0 - 2.0 * f );
       return mix( mix( mtHash( c ), mtHash( c + vec2( 1, 0 ) ), f.x ), mix( mtHash( c + vec2( 0, 1 ) ), mtHash( c + vec2( 1, 1 ) ), f.x ), f.y ); }`,
   color: /* glsl */ `
     vec2 meatAt = vec2( atan( - vMeat.z, vMeat.x ) / 6.28318531, vMeat.y / spitHeight );
     vec2 cutHere = textureLod( cuts, meatAt, 0.0 ).rg;
-    float ragged = ( dot( texture2D( map, vMapUv * 3.0 ).rgb, vec3( 0.4 ) ) - 0.2 ) * 0.0022;
-    float shaved = smoothstep( 0.0002, 0.0011, vMeat.w - cutHere.r + ragged ) * smoothstep( - 390.0, - 250.0, cutHere.g );
+    vec2 cutUv = vec2( meatAt.x * ${CUT_TILE.around}.0, vMeat.y / ${CUT_TILE.up} );
+    vec2 cutDx = vec2( dFdx( vMapUv.x ) * ${CUT_TILE.around}.0, dFdx( cutUv.y ) ), cutDy = vec2( dFdy( vMapUv.x ) * ${CUT_TILE.around}.0, dFdy( cutUv.y ) );
+    vec3 section = textureGrad( cutRelief, cutUv, cutDx, cutDy ).rgb;
+    float ragged = ( texture2D( roughnessMap, vMapUv ).r - 0.72 ) * 0.0030;
+    float shaved = smoothstep( 0.0002, 0.0010, vMeat.w - cutHere.r + ragged ) * smoothstep( - 390.0, - 250.0, cutHere.g );
     if ( shaved > 0.001 ) {
-      float age = max( cutTime - cutHere.g, 0.0 );
-      float fresh = exp( - age / ${REBROWN_SECONDS}.0 );
-      vec3 grain = texture2D( map, vMapUv * vec2( 2.0, 0.55 ) + 0.37 ).rgb;
-      float fibre = dot( grain, vec3( 0.5, 0.4, 0.1 ) );
-      float strata = 0.5 + 0.5 * sin( meatAt.y * 235.0 + 5.0 * fibre + 2.0 * sin( meatAt.x * 25.13274 ) );
-      vec3 juicy = mix( vec3( 0.62, 0.30, 0.17 ), vec3( 1.0, 0.68, 0.45 ), clamp( fibre * 2.2 + strata * 0.30, 0.0, 1.0 ) );
+      float fresh = exp( - max( cutTime - cutHere.g, 0.0 ) / ${REBROWN_SECONDS}.0 );
+      vec3 juicy = textureGrad( cutFace, cutUv, cutDx, cutDy ).rgb;
       vec3 seared = mix( juicy * vec3( 0.50, 0.34, 0.24 ), diffuseColor.rgb, 0.45 );
-      diffuseColor.rgb = mix( diffuseColor.rgb, mix( seared, juicy, fresh ), shaved );
+      float singed = smoothstep( 0.55, 1.0, 1.0 - fresh + 0.35 * ( section.b - 0.5 ) );
+      diffuseColor.rgb = mix( diffuseColor.rgb, mix( seared, juicy, clamp( fresh - 0.3 * singed, 0.0, 1.0 ) ), shaved );
+      cutBumps = vec3( section.xy * 2.0 - 1.0, section.b );
       rawness = shaved * fresh;
     }
     vec2 skin = vec2( atan( - vMeat.z, vMeat.x ) * 0.16, vMeat.y );
     float pooled = smoothstep( 0.40, 0.74, mtGrain( skin * vec2( 34.0, 26.0 ) ) * 0.6 + mtGrain( skin * vec2( 90.0, 60.0 ) ) * 0.4 );
     float running = smoothstep( 0.60, 0.86, mtGrain( vec2( skin.x * 120.0, skin.y * 7.0 + cutTime * 0.045 ) ) );
     juice = clamp( pooled * 0.75 + running * 0.45 + rawness * 0.35, 0.0, 1.0 );
-    diffuseColor.rgb *= mix( vec3( 1.0 ), vec3( 0.86, 0.79, 0.72 ), juice );`,
+    diffuseColor.rgb *= mix( vec3( 1.0 ), vec3( 0.86, 0.79, 0.72 ), juice );
+    vec3 morsel = texture2D( map, vMapUv * vec2( 5.0, 4.0 ) + 0.21 ).rgb;
+    diffuseColor.rgb *= 0.80 + 0.46 * dot( morsel, vec3( 0.4, 0.4, 0.2 ) ) * ( 1.0 - 0.6 * shaved ) + 0.12 * shaved;`,
   roughness: /* glsl */ `
+    hollow = mix( texture2D( roughnessMap, vRoughnessMapUv ).r, cutBumps.z, shaved );
     roughnessFactor = mix( roughnessFactor, 0.34, rawness * 0.8 );
     roughnessFactor = mix( roughnessFactor, 0.15, juice * 0.88 );`,
+  relief: /* glsl */ `
+    vec2 grit = texture2D( normalMap, vNormalMapUv * vec2( 5.0, 4.0 ) + 0.21 ).xy * 2.0 - 1.0;
+    vec3 bumps = mix( mapN, vec3( cutBumps.xy * 1.5, 1.0 ), shaved );
+    normal = normalize( tbn * vec3( bumps.xy + grit * 0.45 * ( 1.0 - 0.7 * juice ), bumps.z ) );`,
 };

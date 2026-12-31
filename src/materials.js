@@ -89,7 +89,10 @@ const lightSources = {
     vec2 around = vWorld.xz - spitAxis.xz;
     float turn = fract( atan( - around.y, around.x ) / PI2 );
     vec3 baked = textureLod( spitLight, vec2( turn, clamp( ( vWorld.y - spitAxis.y ) / spitHeight, 0.02, 0.98 ) ), 0.0 ).rgb;
-    baked = mix( baked, vec3( dot( baked, vec3( 0.3, 0.55, 0.15 ) ) ) * vec3( 1.12, 1.0, 0.86 ), 0.62 ) * 1.15;`,
+    baked = mix( baked, vec3( dot( baked, vec3( 0.3, 0.55, 0.15 ) ) ) * vec3( 1.12, 1.0, 0.86 ), 0.62 ) * 1.15 * mix( vec3( 0.52, 0.31, 0.22 ), vec3( 1.0 ), hollow );
+    float ahead = dot( textureLod( spitLight, vec2( turn + 0.07, 0.5 ), 0.0 ).rgb, vec3( 0.34 ) ), behind = dot( textureLod( spitLight, vec2( turn - 0.07, 0.5 ), 0.0 ).rgb, vec3( 0.34 ) );
+    vec3 onward = ( viewMatrix * vec4( normalize( vec3( around.y, 0.0, - around.x ) ), 0.0 ) ).xyz;
+    baked *= clamp( 1.0 + 2.6 * dot( normal - nonPerturbedNormal, onward ) * ( ahead - behind ) / ( ahead + behind + 1e-4 ), 0.45, 1.8 );`,
 };
 
 export function useBakedLight(material, kind, { spit, bare, mirrored = false, setting = 'shop', shade = '' } = {}) {
@@ -122,7 +125,8 @@ export function useBakedLight(material, kind, { spit, bare, mirrored = false, se
       shader.fragmentShader = shader.fragmentShader
         .replace('#include <common>', `#include <common>${meatShader.fragmentHead}`)
         .replace('#include <map_fragment>', `#include <map_fragment>${meatShader.color}`)
-        .replace('#include <roughnessmap_fragment>', `#include <roughnessmap_fragment>${meatShader.roughness}`);
+        .replace('#include <roughnessmap_fragment>', `#include <roughnessmap_fragment>${meatShader.roughness}`)
+        .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>${meatShader.relief}`);
     }
 
     shader.fragmentShader = shader.fragmentShader
@@ -170,7 +174,7 @@ export function useBakedLight(material, kind, { spit, bare, mirrored = false, se
           reflected = polished / 12.0;
           openness = 1.0;` : ''}
           float scatter = 0.5 * smoothstep( 0.12, 0.55, material.roughness ) * metalnessFactor;
-          radiance += mix( reflected * openness, baked * 1.25, scatter )${kind === 'spit' ? ' * ( 1.0 + 1.7 * juice )' : ''};
+          radiance += mix( reflected * openness, baked * 1.25, scatter )${kind === 'spit' ? ' * ( 1.0 + 1.7 * juice ) * hollow' : ''};
         #endif`);
   };
   material.customProgramCacheKey = () => `${source}-${mirrored}`;

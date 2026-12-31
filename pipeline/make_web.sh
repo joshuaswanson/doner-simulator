@@ -10,7 +10,7 @@ shrink() {
 }
 
 jobs=()
-for name in shop street wc bread backroom; do
+for name in shop street wc bread backroom slicer; do
   shrink "$name" & jobs+=($!)
 done
 blender -b --python pipeline/compress_light.py | grep compressed
