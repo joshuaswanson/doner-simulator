@@ -232,6 +232,7 @@ export class Scraps {
   /** Tucks pieces between the halves of a sliced loaf. */
   stuff(pieces, loaf) {
     const before = Math.round(loaf.filled * PORTION);
+    const inverse = loaf.quaternion.clone().invert();
     pieces.filter(({ gone }) => !gone).forEach((piece, i) => {
       const share = (before + i) / MOST_IN_BREAD;
       const depth = LOAF.hinge + 0.010 + 0.058 * Math.sqrt(Math.random());
@@ -240,7 +241,7 @@ export class Scraps {
       Object.assign(piece, { held: false, resting: true });
       this.flakes.slacken(piece);
       this.flakes.show(piece, false);
-      this.inBread.push({ piece, loaf, spot, turn: flatOn(UP, 0.5), blend: -i * 0.015, start: piece.position.clone(), startTurn: piece.quaternion.clone() });
+      this.inBread.push({ piece, loaf, spot, turn: flatOn(UP, 0.5), blend: -i * 0.015, start: piece.position.clone().sub(loaf.position).applyQuaternion(inverse), startTurn: inverse.clone().multiply(piece.quaternion) });
     });
     this.countFillings();
     this.ambience.splat(loaf.position, false);
@@ -338,14 +339,14 @@ export class Scraps {
       const { lift, slope } = lipAt(spot.x, loaf.gape);
       this.at.set(spot.x, LOAF.equator + 0.0025 + lift * spot.y * 0.92, spot.z);
       this.turn.setFromAxisAngle(new THREE.Vector3(0, 0, 1), Math.atan(slope * spot.y)).multiply(turn);
-      this.at.applyQuaternion(loaf.quaternion).add(loaf.position);
-      this.turn.premultiply(loaf.quaternion);
       if (each.blend < 1) {
         each.blend = Math.min(1, each.blend + dt * 4.5);
         const share = THREE.MathUtils.smoothstep(each.blend, 0, 1);
         this.at.lerpVectors(each.start, this.at, share);
         this.turn.slerpQuaternions(each.startTurn, this.turn.clone(), share);
       }
+      this.at.applyQuaternion(loaf.quaternion).add(loaf.position);
+      this.turn.premultiply(loaf.quaternion);
       this.flakes.place(piece, this.at, this.turn);
       this.flakes.show(piece, loaf.carried);
       if (each.blend >= 1 && (!each.last || each.last.distanceTo(loaf.position) > 0.002)) {

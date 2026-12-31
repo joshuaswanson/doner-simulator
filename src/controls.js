@@ -64,7 +64,10 @@ export class Controls {
   actable(found) {
     const { holding } = this.thrower;
     const near = found.filter(({ spray, meat }) => !spray && (!meat || holding?.meat));
-    if (near.some(({ drops }) => drops)) return nearest(near.filter(({ vessel, act }) => act && !vessel));
+    const otherHand = near.filter(({ meat, vessel, act }) => act && !vessel && !meat);
+    if (near.some(({ drops }) => drops)) return nearest(otherHand);
+    const bread = holding?.meat && nearest(otherHand.filter(({ puts, loaf, over }) => puts || (loaf && over)));
+    if (bread) return bread;
     const first = near.some(({ meat }) => meat) ? nearest(near.filter(({ meat, swings, act }) => meat || (swings && act))) : nearest(near);
     return first?.act ? first : null;
   }
@@ -75,6 +78,8 @@ export class Controls {
     if (spray) return spray;
     const near = found.filter(({ drops, vessel }) => !drops && !vessel);
     const first = near.some(({ meat }) => meat) ? nearest(near.filter(({ meat, swings, act }) => meat || (swings && act))) : nearest(near);
+    const { filling } = this.tongs;
+    if (filling && !first?.bin && !first?.loaf) return filling;
     return first && (first.press || first.meat || (first.bin && this.tongs.clump.length)) ? first : null;
   }
 
@@ -190,7 +195,7 @@ export class Controls {
     const at = this.toScreen(event);
     const { act, use } = this.under(at);
     const pressing = use?.press && !use.spray && ![...this.fingers.values()].some(({ role }) => role === 'press');
-    this.fingers.set(event.pointerId, { role: pressing ? 'press' : 'look', target: use?.meat ? use : act, x: event.clientX, y: event.clientY, travelled: 0 });
+    this.fingers.set(event.pointerId, { role: pressing ? 'press' : 'look', target: use?.meat && !act?.swings ? use : act, x: event.clientX, y: event.clientY, travelled: 0 });
     if (pressing) use.press(at);
   }
 

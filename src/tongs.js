@@ -19,8 +19,9 @@ const SCOOP = { at: LENGTH * 0.95, inside: 0.0100 };
 const CLEAR = { side: 0.0015, edge: 0.0065, tip: 0.0065 };
 const RINGS = 140;
 const SQUEEZE_SECONDS = 0.7;
-const ARRIVED = 0.018;
+const ARRIVED = { still: 0.018, moving: 0.045 };
 const LONGEST_REACH_SECONDS = 0.7;
+const MOUTH = { point: new THREE.Vector3(0.085, 0.040, 0), forward: new THREE.Vector3(-1, -0.35, -1) };
 const ABOVE = { ground: 0.085, water: 0.17, bread: 0.012 };
 
 /** A strip's corners round its own middle. */
@@ -136,6 +137,14 @@ export class Tongs {
     } };
   }
 
+  /** Puts the clump into the cut loaf in the other hand. */
+  get filling() {
+    const { scraps, task, held, clump } = this;
+    const loaf = scraps.kitchen.hand;
+    if (!held || task || !clump.length || !loaf || !scraps.hasRoom(loaf)) return null;
+    return { distance: 0, meat: true, loaf, act: () => this.reach({ loaf, inHand: true, point: loaf.position }) };
+  }
+
   toggle() {
     this.held = !this.held;
     this.task = null;
@@ -168,6 +177,7 @@ export class Tongs {
     const found = this.scraps.flakes.along(ray, REACH);
     if (!found) return null;
     const { piece, distance } = found;
+    if (this.scraps.inBread.some((each) => each.piece === piece && each.loaf.carried)) return null;
     const inSink = this.scraps.wet.some((each) => each.basin && each.piece === piece);
     if (!inSink && this.solids.hit(ray, distance - 0.03)) return null;
     if (this.slicer.meatOn(ray)?.distance < distance) return null;
@@ -182,7 +192,7 @@ export class Tongs {
     if (loaf && scraps.hasRoom(loaf)) {
       const box = this.caster.intersectObject(kitchen.loafBox(loaf.position.clone().setY(loaf.position.y + 0.03)))[0];
       if (box?.distance < REACH) {
-        return { distance: box.distance, meat: true, loaf, over: true, act: () => this.reach({ loaf, point: loaf.position.clone().add(new THREE.Vector3(0.085, 0.040, 0)) }) };
+        return { distance: box.distance, meat: true, loaf, over: true, act: () => this.reach({ loaf, point: loaf.position.clone().add(MOUTH.point) }) };
       }
     }
     const fixed = this.physics.surface(ray, REACH);
@@ -207,8 +217,14 @@ export class Tongs {
   }
 
   /** Tips to the spot, leaning in from where the player stands. */
-  lean({ point, loaf }) {
+  lean({ point, loaf, inHand }) {
     const { goal, camera } = this;
+    if (inHand) {
+      const into = MOUTH.forward.clone().normalize().applyQuaternion(loaf.quaternion);
+      goal.quaternion.copy(pointing(into, new THREE.Vector3(0, 1, 0).applyQuaternion(loaf.quaternion)));
+      goal.position.copy(MOUTH.point).applyQuaternion(loaf.quaternion).add(loaf.position).addScaledVector(into, -LENGTH * 0.94);
+      return;
+    }
     const forward = point.clone().sub(camera.position).setY(0).normalize();
     forward.y = loaf ? -0.35 : -1.15;
     goal.quaternion.copy(pointing(forward));
@@ -228,7 +244,7 @@ export class Tongs {
   work(dt) {
     const { task } = this;
     task.seconds += dt;
-    if (!task.done && this.body.position.distanceTo(this.goal.position) > ARRIVED && task.seconds < LONGEST_REACH_SECONDS) return;
+    if (!task.done && this.body.position.distanceTo(this.goal.position) > (task.inHand ? ARRIVED.moving : ARRIVED.still) && task.seconds < LONGEST_REACH_SECONDS) return;
     task.arrived = true;
     if (!task.done) {
       if (!task.grab && this.spread < SPREAD.wide * 0.8) return;
@@ -302,6 +318,7 @@ export class Tongs {
   }
 
   update(dt, time, hovered) {
+    if (this.task?.inHand && !this.task.done && this.scraps.kitchen.hand !== this.task.loaf) this.task = null;
     const { goal, body, task } = this;
     if (task) this.lean(task);
     else if (this.held) this.carry(time);
@@ -316,7 +333,7 @@ export class Tongs {
     if (task) this.work(dt);
 
     const away = body.position.distanceTo(REST.position);
-    this.carried.value = !task && !this.loose?.lying && (this.held || away > 0.15) ? 1 : 0;
+    this.carried.value = (!task || task.inHand) && !this.loose?.lying && (this.held || away > 0.15) ? 1 : 0;
     const wanted = this.spreadWanted(hovered);
     this.spread = THREE.MathUtils.damp(this.spread, wanted, 22, dt);
     this.press(dt);
@@ -328,7 +345,8 @@ export class Tongs {
       for (const { piece, offset } of pieces) if (!piece.gone) this.scraps.flakes.place(piece, thing.position.clone().add(offset), piece.quaternion);
     }
     this.shadow.material.uniforms.strength.value = 0.6 * Math.exp(-away * 40);
-    for (const loaf of this.scraps.kitchen.batch.loaves) loaf.offered = loaf === task?.loaf || (Boolean(hovered?.meat) && loaf === hovered.loaf);
+    const { filling } = this;
+    for (const loaf of this.scraps.kitchen.batch.loaves) loaf.offered = loaf === task?.loaf || loaf === filling?.loaf || (Boolean(hovered?.meat) && loaf === hovered.loaf);
     this.glow = THREE.MathUtils.damp(this.glow, (hovered?.tongs && !this.held) || hovered?.tool === this ? 1 : 0, 10, dt);
     for (const material of this.materials) material.emissive.set(0xffc27a).multiplyScalar(this.glow * 0.045);
   }
