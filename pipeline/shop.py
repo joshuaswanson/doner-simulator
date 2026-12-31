@@ -48,7 +48,6 @@ def define_materials():
     mat("oven_element", "#ff7a34", emit=8.0)
     mat("foam", "#eeece6", 0.62, nor=G / "plastic_nor.jpg", nor_scale=0.6, size=0.05)
     mat("foam_print", diff=G / "foam_print.png", rough=0.62)
-    mat("wrap", diff=G / "wrap_paper.png", rough=0.7, size=0.22)
     mat("meat", diff=G / "meat_diff.jpg", nor=G / "meat_nor.jpg", rmap=G / "meat_rough.jpg")
     for name in ("garlic", "herb", "hot"):
         mat(f"sauce_{name}", diff=G / f"sauce_{name}_diff.jpg", nor=G / "sauce_nor.jpg", rough=0.16, size=0.16)
@@ -474,77 +473,6 @@ def takeaway_boxes(position, count):
             part.data.transform(matrix)
 
 
-def fladenbrot(center, r=0.135, h=0.038, turn=0, group="vtx", arc=TAU, seeds=60, dome=False):
-    x, y, z = center
-    profile = [(0, 0), (r * 0.9, 0), (r * 0.985, h * 0.25), (r, h * 0.5), (r * 0.96, h * 0.8), (r * 0.82, h), (r * 0.5, h * 0.93), (0, h * 0.97)]
-    if dome:
-        rise = lambda q: h * max(0.0, 1 - q**2.4) ** 0.54
-        profile = [(0, 0), (r * 0.98, 0)] + [(r * q, rise(q)) for q in np.sin(np.linspace(1, 0, 15) * math.pi / 2)]
-    obj = lathe(group, "bread", profile, (0, 0, 0), 44, "cap", arc=arc)
-    bump = np.random.default_rng(int(abs(x * 1000 + y * 777 + z * 3331)))
-    phase = bump.uniform(0, TAU, 3)
-    for v in obj.data.vertices:
-        a = math.atan2(v.co.y, v.co.x)
-        rr = math.hypot(v.co.x, v.co.y) / r
-        v.co.x *= 1 + 0.02 * math.sin(3 * a + phase[0])
-        v.co.y *= 1 + 0.02 * math.sin(2 * a + phase[1])
-        if v.co.z > h * 0.6 and not dome:
-            v.co.z += 0.0035 * math.sin(v.co.x * 130 + phase[2]) * math.sin(v.co.y * 130) * (1 - rr * 0.5)
-    vertices, faces = [], []
-    for _ in range(seeds):
-        a, rr = bump.uniform(0, arc), r * 0.85 * math.sqrt(bump.uniform(0.02, 1))
-        c, s = math.cos(a) * rr, math.sin(a) * rr
-        lift = rise(rr / r) if dome else h * 0.985
-        yaw = bump.uniform(0, TAU)
-        base = len(vertices)
-        for px, py, pz in ((0.0022, 0, 0), (0, 0.0012, 0), (-0.0016, 0, 0), (0, -0.0012, 0), (0, 0, 0.0009)):
-            vertices.append((c + px * math.cos(yaw) - py * math.sin(yaw), s + px * math.sin(yaw) + py * math.cos(yaw), lift + pz))
-        faces += [(base, base + 1, base + 4), (base + 1, base + 2, base + 4), (base + 2, base + 3, base + 4), (base + 3, base, base + 4)]
-    if faces:
-        seeds_obj = add(group, make_mesh(vertices, faces, [(0.4, 0.5)] * (len(faces) * 3), True), "crumb")
-        seeds_obj.data.transform(Matrix.Translation((x, y, z)) @ Matrix.Rotation(turn, 4, "Z"))
-    obj.data.transform(Matrix.Translation((x, y, z)) @ Matrix.Rotation(turn, 4, "Z"))
-    return obj
-
-
-def doner_sandwich(position, turn, group="vtx", wrapped=True):
-    before = len(groups.get(group, []))
-    r, arc = 0.094, math.radians(170)
-    lower = fladenbrot((0, 0, 0), r, 0.018, 0, group, seeds=0)
-    upper = fladenbrot((0, 0, 0), r, 0.0375, 0, group, seeds=150, dome=True)
-    middle = Vector((math.cos(arc / 2), math.sin(arc / 2), 0))
-    hinge = middle * r * 0.95
-    side = middle.cross(Vector((0, 0, 1)))
-    lift = Matrix.Translation(hinge + Vector((0, 0, 0.018))) @ Matrix.Rotation(math.radians(-27), 4, side) @ Matrix.Translation(-hinge)
-    for obj in groups[group][before:]:
-        if obj is not lower:
-            obj.data.transform(lift)
-    for level, (kind, count, length, width, thick) in enumerate([("lettuce", 55, 0.06, 0.017, 0.0012), ("meat", 90, 0.044, 0.017, 0.0035), ("red_cabbage", 60, 0.05, 0.003, 0.002),
-                                                                ("white_cabbage", 45, 0.05, 0.003, 0.002), ("meat", 40, 0.040, 0.016, 0.0035), ("onion", 14, 0.04, 0.004, 0.0015)]):
-        start = len(groups[group])
-        shreds(group, kind, (0, 0, 0), (0.036, 0.062), 0.007, count, length, width, thick, 1.0, 0.002 if kind == "lettuce" else 0, 0.4, fill=False)
-        for obj in groups[group][start:]:
-            obj.data.transform(Matrix.Translation((*(middle * -0.056).xy, 0.017 + level * 0.0062)) @ Matrix.Rotation(arc / 2, 4, "Z"))
-    for k, offset in enumerate((-0.05, 0.0, 0.048)):
-        across = Vector((-middle.y, middle.x, 0))
-        spot = middle * -0.078 + across * offset
-        veg_slice(group, "tomato" if k != 1 else "cucumber", (spot.x, spot.y, 0.038), 0.026, 0.004, 0.35, arc / 2 + math.pi)
-    if wrapped:
-        sheet = []
-        n = 16
-        for j in range(n + 1):
-            for i in range(n + 1):
-                a, q = arc * 1.12 * i / n - 0.06 * arc, 0.35 + 0.75 * j / n
-                sheet.append((r * q * math.cos(a), r * q * math.sin(a), -0.003 + 0.052 * max(0, (j / n - 0.7) / 0.3) ** 1.5 + 0.002 * math.sin(i * 1.9 + j)))
-        faces = [(j * (n + 1) + i, j * (n + 1) + i + 1, (j + 1) * (n + 1) + i + 1, (j + 1) * (n + 1) + i) for j in range(n) for i in range(n)]
-        faces += [tuple(reversed(f)) for f in faces]
-        uvs = [(sheet[k][0] / 0.22, sheet[k][1] / 0.22) for f in faces for k in f]
-        add(group, make_mesh(sheet, faces, uvs, True), "wrap")
-    move = Matrix.Translation(position) @ Matrix.Rotation(math.radians(turn), 4, "Z")
-    for obj in groups[group][before:]:
-        obj.data.transform(move)
-
-
 def squeeze_bottle(position, label, cap):
     x, y, z = position
     lathe("vtx", "white_plastic", [(0, 0), (0.030, 0), (0.033, 0.004), (0.033, 0.034)], position, 24)
@@ -607,7 +535,6 @@ def serving_counter():
         lathe("vtx", f"sauce_{sauce}", [(0.0785, 0.0), (0.05, 0.001), (0, 0.0005)], (cx, cy, 1.018), 32, "cap")
         tube("fix", "chrome", rounded_path([(cx + 0.02, cy, 1.0), (cx - 0.05, cy + 0.02, 1.10), (cx - 0.14, cy + 0.04, 1.19)], 0.03), 0.0045, 10)
     box("vtx", "oak", 1.79, 0.86, 0.92, 2.11, 1.18, 0.942, 0.004, segments=2)
-    doner_sandwich((1.99, 1.61, 0.930), 200)
     open_tray("vtx", "steel", 1.79, 1.33, 2.13, 1.72, 0.921, 0.934)
     for i, (label, cap) in enumerate((("label_knoblauch", "white_plastic"), ("label_kraeuter", "white_plastic"), ("label_scharf", "red_paint"))):
         squeeze_bottle((1.60, 1.63 + i * 0.075, 0.92), label, cap)
@@ -921,7 +848,6 @@ def table(y, messy):
     lathe("vtx", "chrome", [(0.018, 0.06), (0.018, 0.07), (0.011, 0.08), (0, 0.081)], salt, 24)
     if messy:
         open_tray("vtx", "black", x - 0.25, y - 0.17, x + 0.09, y + 0.27, z + 0.001, z + 0.016)
-        doner_sandwich((x - 0.04, y + 0.18, z + 0.008), 228)
         ayran_cup((x + 0.03, y - 0.10, z + 0.004), 2.4)
         shreds("vtx", "red_cabbage", (x - 0.17, y - 0.07, z + 0.006), (0.05, 0.05), 0.001, 9, 0.035, 0.003, 0.002, fill=False)
         crumpled_napkin((x - 0.18, y - 0.10, z + 0.022), 0.032)
