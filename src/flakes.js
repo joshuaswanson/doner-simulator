@@ -10,18 +10,26 @@ const DISH = { radius: 0.15, y: 0.998 };
 const PIECE_THICKNESS = 0.0042;
 export const PIECE_LENGTH = 0.042;
 const TUCKED = 0.06;
+const UP = new THREE.Vector3(0, 1, 0);
+
+const shadowShader = {
+  vertexShader: 'attribute float strength; varying float vStrength; varying vec2 vAt; void main() { vStrength = strength; vAt = position.xz; gl_Position = projectionMatrix * viewMatrix * instanceMatrix * vec4( position, 1.0 ); }',
+  fragmentShader: 'varying float vStrength; varying vec2 vAt; void main() { float r = length( vAt ); gl_FragColor = vec4( 0.0, 0.0, 0.0, vStrength * ( 1.0 - smoothstep( 0.30, 1.0, r ) ) ); }',
+};
 
 function flakeGeometry(seed) {
   const random = (() => {
     let state = seed * 7919 + 13;
     return () => ((state = (state * 16807) % 2147483647) / 2147483647);
   })();
-  const along = 10;
+  const along = 14;
   const across = 4;
-  const [bend, twist, wave] = [(random() - 0.5) * 1.6 + 1.1, (random() - 0.5) * 1.3, random() * 6];
+  const [bend, twist, wave] = [(random() - 0.5) * 1.1 + 0.75, (random() - 0.5) * 1.1, random() * 6];
+  const [swell, sway] = [random() * 6, random() * 6];
   const outline = Array.from({ length: along + 1 }, (_, i) => {
     const t = i / along;
-    return { width: 0.0070 * Math.sin(Math.PI * (0.10 + 0.80 * t)) ** 0.3 * (0.70 + random() * 0.55), shift: (random() - 0.5) * 0.004 };
+    const uneven = 0.96 + 0.20 * Math.sin(swell + t * 7.5) + 0.09 * Math.sin(sway + t * 19) + (random() - 0.5) * 0.10;
+    return { width: 0.0072 * Math.sin(Math.PI * (0.05 + 0.90 * t)) ** 0.42 * uneven, shift: 0.0018 * Math.sin(sway + t * 6) };
   });
   const positions = [];
   const uvs = [];
@@ -36,7 +44,7 @@ function flakeGeometry(seed) {
       for (let j = 0; j <= across; j++) {
         const s = (j / across - 0.5) * 2;
         const z = s * outline[i].width + outline[i].shift;
-        const thickness = 0.0015 * (1 - s * s * 0.75) * side;
+        const thickness = 0.0020 * Math.sqrt(1 - s * s * 0.92) * side;
         const curl = 0.0022 * s * s + 0.0016 * Math.sin(wave + t * 11 + s * 2);
         const lift = radius * (1 - Math.cos(angle)) * Math.sign(bend) + curl + z * Math.sin(t * twist) + thickness;
         positions.push(radius * Math.sin(angle), lift, z * Math.cos(t * twist));
@@ -74,14 +82,14 @@ function flakeMaterial(meat) {
       .replace('#include <map_fragment>', /* glsl */ `
         vec3 grain = texture2D( map, vMapUv + vTone ).rgb;
         float fibre = dot( grain, vec3( 0.5, 0.4, 0.1 ) );
-        vec3 juicy = mix( vec3( 0.50, 0.23, 0.115 ), vec3( 0.92, 0.58, 0.36 ), clamp( fibre * 2.4, 0.0, 1.0 ) );
+        vec3 juicy = mix( vec3( 0.50, 0.23, 0.115 ), vec3( 0.86, 0.50, 0.29 ), clamp( fibre * 2.4, 0.0, 1.0 ) );
         diffuseColor.rgb = mix( juicy, grain * 1.35, clamp( vCrust * 0.60 + vTone * 0.4 - 0.15, 0.0, 1.0 ) );`)
       .replace('#include <lights_fragment_maps>', /* glsl */ `
         float facing = gl_FrontFacing ? vUpward.y : - vUpward.y;
         float buried = vGlow.a * ( 0.62 + 0.38 * facing );
         irradiance += vGlow.rgb * PI * buried;
         vec3 halfway = normalize( geometryViewDir + normalize( ( viewMatrix * vec4( 0.25, 1.0, 0.0, 0.0 ) ).xyz ) );
-        radiance += vGlow.rgb * buried * ( 0.4 + 5.0 * pow( max( dot( normal, halfway ), 0.0 ), 26.0 ) );`);
+        radiance += vGlow.rgb * buried * ( 0.5 + 12.0 * pow( max( dot( normal, halfway ), 0.0 ), 26.0 ) );`);
   };
   return material;
 }
@@ -101,6 +109,13 @@ export class Flakes {
       scene.add(mesh);
       return { mesh, next: 0, pieces: [] };
     });
+    const plane = new THREE.PlaneGeometry(2, 2).rotateX(-Math.PI / 2);
+    this.strength = new THREE.InstancedBufferAttribute(new Float32Array(PER_SHAPE * SHAPES), 1);
+    plane.setAttribute('strength', this.strength);
+    this.shadows = new THREE.InstancedMesh(plane, new THREE.ShaderMaterial({ ...shadowShader, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 }), PER_SHAPE * SHAPES);
+    this.shadows.frustumCulled = false;
+    for (let i = 0; i < PER_SHAPE * SHAPES; i++) this.shadows.setMatrixAt(i, new THREE.Matrix4().makeScale(0, 0, 0));
+    scene.add(this.shadows);
     this.turn = 0;
     this.heaps = new Map();
     this.matrix = new THREE.Matrix4();
@@ -140,7 +155,10 @@ export class Flakes {
     const light = surface.lightAt(Math.atan2(-outward.z, outward.x), (point.y - surface.axis.y) / surface.height);
     const replaced = shape.pieces[index];
     if (replaced?.landedAt !== undefined) this.pile(replaced, -1);
-    if (replaced) replaced.gone = true;
+    if (replaced) {
+      replaced.gone = true;
+      this.lift(replaced);
+    }
     const piece = {
       shape,
       surface,
@@ -163,6 +181,29 @@ export class Flakes {
     this.paint(shape, piece, 1);
     this.show(piece, false);
     return piece;
+  }
+
+  /** Lays a piece's shadow on the surface it comes to rest on. */
+  cast(piece, position, quaternion, ground, normal = UP) {
+    const i = this.shapes.indexOf(piece.shape) * PER_SHAPE + piece.index;
+    const along = new THREE.Vector3(1, 0, 0).applyQuaternion(quaternion).projectOnPlane(normal);
+    const lying = along.length();
+    if (lying < 0.05) along.set(1, 0, 0).projectOnPlane(normal);
+    along.normalize();
+    const turn = new THREE.Quaternion().setFromRotationMatrix(this.matrix.makeBasis(along, normal, new THREE.Vector3().crossVectors(along, normal)));
+    const height = Math.max(0, position.y - ground);
+    const at = position.clone().setY(ground).addScaledVector(normal, 0.0010);
+    const spread = 0.010 + height * 0.35;
+    this.scale.set(piece.length * 0.5 * lying + spread, 1, 0.0072 * piece.size + spread);
+    this.shadows.setMatrixAt(i, this.matrix.compose(at, turn, this.scale));
+    this.shadows.instanceMatrix.needsUpdate = true;
+    this.strength.setX(i, 0.50 * Math.exp(-height * 34));
+    this.strength.needsUpdate = true;
+  }
+
+  lift(piece) {
+    this.strength.setX(this.shapes.indexOf(piece.shape) * PER_SHAPE + piece.index, 0);
+    this.strength.needsUpdate = true;
   }
 
   /** Whether a piece is drawn as something in the player's hand. */
@@ -198,6 +239,7 @@ export class Flakes {
       if (piece.landedAt !== undefined) this.pile(piece, -1);
       piece.landedAt = undefined;
       piece.settling = null;
+      this.lift(piece);
       piece.held = true;
     }
     for (const piece of this.lying()) {
@@ -208,11 +250,11 @@ export class Flakes {
     return taken;
   }
 
-  /** Puts a piece exactly here. */
-  place(piece, position, quaternion, size = 1) {
+  /** Puts a piece exactly here; `pressed` below 1 squeezes the curl out of it. */
+  place(piece, position, quaternion, size = 1, pressed = 1) {
     piece.position.copy(position);
     piece.quaternion.copy(quaternion);
-    this.scale.set(piece.length / PIECE_LENGTH, piece.size, piece.size).multiplyScalar(size);
+    this.scale.set(piece.length / PIECE_LENGTH, piece.size * pressed, piece.size).multiplyScalar(size);
     piece.shape.mesh.setMatrixAt(piece.index, this.matrix.compose(position, quaternion, this.scale));
     piece.shape.mesh.instanceMatrix.needsUpdate = true;
   }
@@ -231,6 +273,7 @@ export class Flakes {
   }
 
   vanish(piece) {
+    this.lift(piece);
     this.place(piece, piece.position, piece.quaternion, 0);
     piece.gone = true;
   }
@@ -253,7 +296,7 @@ export class Flakes {
   paint(shape, piece, openness) {
     const glow = shape.mesh.geometry.getAttribute('glow');
     const luma = piece.light[0] * 0.3 + piece.light[1] * 0.55 + piece.light[2] * 0.15;
-    const [r, g, b] = piece.light.map((c, i) => THREE.MathUtils.lerp(c, luma * [1.12, 1, 0.86][i], 0.62) * 1.7);
+    const [r, g, b] = piece.light.map((c, i) => THREE.MathUtils.lerp(c, luma * [1.12, 1, 0.86][i], 0.40) * 1.7);
     glow.setXYZW(piece.index, r, g, b, openness);
     glow.needsUpdate = true;
   }
@@ -351,6 +394,9 @@ export class Flakes {
       time: 0,
     };
     this.keepInPan(piece, piece.settling.position);
+    const { x: atX, z: atZ } = piece.settling.position;
+    const onDish = Math.hypot(atX - surface.axis.x, atZ - surface.axis.z) < DISH.radius;
+    this.cast(piece, piece.settling.position, piece.settling.quaternion, onDish ? DISH.y : PAN.y);
     piece.landedAt = cell;
     this.pile(piece, 1);
     this.shadeNeighbours(piece);

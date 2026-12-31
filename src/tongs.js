@@ -2,13 +2,16 @@ import * as THREE from 'three';
 import { carriedInFront } from './inhand.js';
 import { lightAt } from './lightvolume.js';
 import { useBakedLight } from './materials.js';
+import { CLUMP } from './scraps.js';
 
 const REACH = 1.9;
 const LENGTH = 0.27;
 const REST = { position: new THREE.Vector3(0.62, 0.9190, -1.305), forward: new THREE.Vector3(-1, -0.03, 0) };
 const CARRIED = new THREE.Vector3(0.185, -0.205, -0.27);
 const CARRIED_FORWARD = new THREE.Vector3(-0.30, 0.10, -1);
-const SPREAD = { shut: 0.012, clump: 0.075, idle: 0.085, wide: 0.17 };
+const SPREAD = { shut: 0.012, idle: 0.085, wide: 0.17 };
+const WAD = { thick: 0.0155, high: 0.024, long: 0.027, pressed: 0.62 };
+const SCOOP = { at: LENGTH * 0.95, inside: 0.0100 };
 const ARRIVED = 0.018;
 const LONGEST_REACH_SECONDS = 0.7;
 const ABOVE = { ground: 0.085, water: 0.17, bread: 0.012 };
@@ -100,6 +103,7 @@ export class Tongs {
     this.task = null;
     this.tossed = [];
     this.spread = SPREAD.shut;
+    this.grip = SPREAD.shut;
     this.glow = 0;
     this.sinceLit = 0;
   }
@@ -222,17 +226,27 @@ export class Tongs {
 
   close(point) {
     const inverse = this.body.quaternion.clone().invert();
-    this.clump = this.scraps.grab(point).map((piece) => {
-      const height = Math.random() * 2 - 1;
-      const around = Math.random() * Math.PI * 2;
-      const wide = Math.sqrt(1 - height * height);
-      return {
-        piece, blend: 0,
-        from: piece.position.clone().sub(this.body.position).applyQuaternion(inverse), fromTurn: inverse.clone().multiply(piece.quaternion),
-        spot: new THREE.Vector3(Math.cos(around) * wide * 0.012, height * 0.025 - 0.007, -LENGTH * 0.96 + Math.sin(around) * wide * 0.030),
-        turn: new THREE.Quaternion().setFromEuler(new THREE.Euler((Math.random() - 0.5) * 1.8, Math.random() * 6.28, (Math.random() - 0.5) * 1.8)),
-      };
-    });
+    const pieces = this.scraps.grab(point);
+    const size = Math.cbrt(pieces.length / CLUMP);
+    const thick = WAD.thick * size;
+    this.grip = Math.max(0.004, (thick - SCOOP.inside) / SCOOP.at);
+    this.clump = pieces.map((piece, i) => ({
+      piece, blend: 0, ...this.layer(((i + 0.5) / pieces.length) * 2 - 1, thick, size, i % 6 === 0),
+      from: piece.position.clone().sub(this.body.position).applyQuaternion(inverse), fromTurn: inverse.clone().multiply(piece.quaternion),
+    }));
+  }
+
+  /** Where one strip lies in the wad: pressed flat between its neighbours, or trailing out below. */
+  layer(across, thick, size, trailing) {
+    const around = Math.random() * Math.PI * 2;
+    const out = Math.sqrt(Math.random());
+    const bulge = size * Math.sqrt(1 - 0.55 * across * across);
+    const spot = new THREE.Vector3(across * thick, Math.sin(around) * out * WAD.high * bulge - 0.003, -SCOOP.at - 0.003 + Math.cos(around) * out * WAD.long * bulge);
+    if (trailing) spot.y = -(0.55 + 0.6 * Math.random()) * WAD.high * bulge;
+    const loose = 0.10 + 0.55 * (1 - Math.abs(across));
+    const facing = new THREE.Vector3(across < 0 ? -1 : 1, (Math.random() - 0.5) * loose, (Math.random() - 0.5) * loose).normalize();
+    const spin = new THREE.Quaternion().setFromAxisAngle(facing, trailing ? Math.PI / 2 + (Math.random() - 0.5) * 0.9 : Math.random() * Math.PI * 2);
+    return { spot, out: trailing ? 0.8 : out, turn: spin.multiply(new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), facing)) };
   }
 
   carryClump(dt) {
@@ -243,14 +257,14 @@ export class Tongs {
     this.sinceLit += dt;
     const relight = this.sinceLit > 0.15;
     if (relight) this.sinceLit = 0;
-    const light = relight && lightAt(this.tip).toArray().map((c) => c * 0.62);
+    const light = relight && lightAt(this.tip).toArray().map((c) => c * 0.80);
     for (const each of this.clump) {
       each.blend = Math.min(1, each.blend + dt * 7);
       at.lerpVectors(each.from, each.spot, each.blend).applyQuaternion(this.body.quaternion).add(this.body.position);
       turn.slerpQuaternions(each.fromTurn, each.turn, each.blend).premultiply(this.body.quaternion);
-      this.scraps.flakes.place(each.piece, at, turn);
+      this.scraps.flakes.place(each.piece, at, turn, 1, THREE.MathUtils.lerp(1, WAD.pressed, each.blend));
       this.scraps.flakes.show(each.piece, this.carried.value > 0);
-      if (relight) this.scraps.flakes.relight(each.piece, light, 0.55 + 0.4 * THREE.MathUtils.clamp(each.spot.y / 0.02, 0, 1));
+      if (relight) this.scraps.flakes.relight(each.piece, light, 0.42 + 0.58 * each.out ** 1.5);
     }
   }
 
@@ -269,7 +283,7 @@ export class Tongs {
 
     const away = body.position.distanceTo(REST.position);
     this.carried.value = !task && (this.held || away > 0.15) ? 1 : 0;
-    const wanted = task ? (task.done ? (task.grab ? SPREAD.clump : SPREAD.wide) : task.grab ? SPREAD.wide : SPREAD.clump) : this.clump.length ? SPREAD.clump : this.held ? (hovered?.meat ? SPREAD.wide : SPREAD.idle) : SPREAD.shut;
+    const wanted = task ? (task.done ? (task.grab ? this.grip : SPREAD.wide) : task.grab ? SPREAD.wide : this.grip) : this.clump.length ? this.grip : this.held ? (hovered?.meat ? SPREAD.wide : SPREAD.idle) : SPREAD.shut;
     this.spread = THREE.MathUtils.damp(this.spread, wanted, 22, dt);
     for (const { arm, side } of this.arms) arm.rotation.y = -side * this.spread;
     this.carryClump(dt);

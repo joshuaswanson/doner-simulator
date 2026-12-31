@@ -457,7 +457,7 @@ tongs.bin = bin;
 const putBack = (...tools) => tools.forEach((tool) => tool.held && tool.toggle());
 const tools = [slicer, kitchen.knife, extinguisher, tongs];
 for (const tool of tools) tool.onTake = () => putBack(...tools.filter((other) => other !== tool));
-dressed.unmirrored.push(kitchen.batch.mesh, kitchen.batch.shadows, kitchen.steam.mesh, kitchen.knife.crumbs, extinguisher.cloud, sink.basin, droplets.mesh);
+dressed.unmirrored.push(kitchen.batch.mesh, kitchen.batch.shadows, kitchen.steam.mesh, kitchen.knife.crumbs, extinguisher.cloud, sink.basin, droplets.mesh, slicer.flakes.shadows);
 const controls = new Controls({
   places: [washroom, backroom, fridges, sink, drinks, bin, fryer, pastimes],
   kitchen,
