@@ -2,7 +2,8 @@ import * as THREE from 'three';
 import { inHandDepth, inHandHead, inHandUniforms } from './inhand.js';
 import { useBakedLight } from './materials.js';
 
-export const LOAF = { radius: 0.092, height: 0.052, equator: 0.0145, hinge: 0.031, crease: 0.012, spacing: 0.0480 };
+const BAKED = { equator: 0.0145, height: 0.052 };
+export const LOAF = { radius: 0.092, height: 0.074, equator: 0.0175, hinge: 0.031, crease: 0.012, spacing: 0.0690 };
 const UP = new THREE.Vector3(0, 1, 0);
 
 /** How far the upper lip of a cut loaf is raised at x, and how steeply it rises there. */
@@ -12,6 +13,23 @@ export function lipAt(x, gape) {
   if (past <= -crease) return { lift: 0, slope: 0 };
   if (past >= crease) return { lift: gape * past, slope: gape };
   return { lift: (gape * (past + crease) ** 2) / (4 * crease), slope: (gape * (past + crease)) / (2 * crease) };
+}
+
+/** Lets the dough rise to the loaf's full height, the dome more than the base. */
+function risen(geometry) {
+  const [positions, normals] = [geometry.getAttribute('position'), geometry.getAttribute('normal')];
+  const base = LOAF.equator / BAKED.equator;
+  const dome = (LOAF.height - LOAF.equator) / (BAKED.height - BAKED.equator);
+  const normal = new THREE.Vector3();
+  for (let i = 0; i < positions.count; i++) {
+    const above = positions.getY(i) - BAKED.equator;
+    const stretch = above > 0 ? dome : base;
+    positions.setY(i, LOAF.equator + above * stretch);
+    normal.fromBufferAttribute(normals, i);
+    normal.y /= stretch;
+    normals.setXYZ(i, ...normal.normalize());
+  }
+  return geometry;
 }
 
 const vertexHead = /* glsl */ `
@@ -42,7 +60,7 @@ const colour = /* glsl */ `
   if ( seed ) dough = kind > 0.45 ? vec3( 0.80, 0.64, 0.38 ) : vec3( 0.028, 0.024, 0.026 );
   if ( crumbSide ) dough = mix( dough, vec3( 0.52, 0.27, 0.10 ), smoothstep( 0.965, 0.99, vPart.b ) );
   float toast = vToasted;
-  float raised = smoothstep( 0.014, 0.046, vLocal.y );
+  float raised = smoothstep( 0.018, 0.066, vLocal.y );
   float uneven = 0.5 + 0.5 * sin( vLocal.x * 61.0 + 2.0 * sin( vLocal.z * 47.0 ) ) * sin( vLocal.z * 53.0 + 1.3 );
   float exposed = crumbSide ? 0.30 * smoothstep( 0.50, 1.0, vPart.b ) : 0.55 + 0.30 * raised + 0.25 * uneven - 0.9 * ( patchy - 0.36 );
   float golden = smoothstep( 0.0, 1.0, toast ) * clamp( exposed, 0.0, 1.0 );
@@ -59,8 +77,9 @@ const shade = /* glsl */ `
   float gap = max( vLocal.x - ${LOAF.hinge}, 0.0 ) * vPose.x;
   float enclosed = vPart.g < 0.15 ? 0.06 + 0.94 * smoothstep( 0.0, 0.026, gap ) : 1.0;
   float under = mix( 1.0, smoothstep( - 0.004, 0.016, vLocal.y ), vCovered.x * 0.88 );
-  float over = mix( 1.0, 1.0 - smoothstep( 0.028, 0.051, vLocal.y ), vCovered.y * 0.94 );
-  baked *= enclosed * under * over;
+  float over = mix( 1.0, 1.0 - smoothstep( 0.046, 0.073, vLocal.y ), vCovered.y * 0.94 );
+  float side = vPart.g < 0.15 ? 1.0 : 0.62 + 0.38 * smoothstep( 0.0, 0.048, vLocal.y );
+  baked *= enclosed * under * over * side;
   float reach = dot( baked, vec3( 0.3, 0.55, 0.15 ) );
   float fromAbove = 0.30 + 1.0 * smoothstep( - 0.25, 1.0, facingWorld.y );
   baked = mix( baked, vec3( 1.35, 0.92, 0.52 ) * ( 0.05 + reach * 1.25 ) * fromAbove, vPose.y * 0.85 );`;
@@ -163,7 +182,7 @@ const shadowShader = {
 export class LoafBatch {
   constructor(scene, model, count) {
     const source = model.getObjectByName('loaf');
-    const geometry = source.geometry.clone();
+    const geometry = risen(source.geometry.clone());
     geometry.setAttribute('part', geometry.getAttribute('color'));
     geometry.deleteAttribute('color');
     this.loaves = Array.from({ length: count }, (_, i) => new Loaf(i));

@@ -9,10 +9,10 @@ const REACH = 1.75;
 const SHELF = 1.3468;
 const COUNTER_BOARD = 0.9425;
 const COLUMNS = [
-  { x: 1.80, z: -2.010, y: SHELF, full: 4 },
-  { x: 1.80, z: -2.206, y: SHELF, full: 4 },
-  { x: 1.80, z: -2.402, y: SHELF, full: 3 },
-  { x: 1.95, z: -1.020, y: COUNTER_BOARD, full: 5 },
+  { x: 1.80, z: -2.010, y: SHELF, full: 3 },
+  { x: 1.80, z: -2.206, y: SHELF, full: 3 },
+  { x: 1.80, z: -2.402, y: SHELF, full: 2 },
+  { x: 1.95, z: -1.020, y: COUNTER_BOARD, full: 4 },
 ];
 const SPARE = 8;
 const BOARD = new THREE.Vector3(0.42, 0.9355, -3.70);
@@ -57,7 +57,7 @@ export class Kitchen {
     this.boxes = {
       board: pickBox([0.40, 0.06, 0.40], new THREE.Vector3(0.40, 0.935, -3.70)),
       oven: pickBox([0.51, 0.37, 0.43], new THREE.Vector3(0.304, 1.10, -2.36)),
-      loaf: new THREE.Mesh(new THREE.BoxGeometry(0.19, 0.045, 0.19)),
+      loaf: new THREE.Mesh(new THREE.BoxGeometry(0.19, LOAF.height, 0.19)),
     };
     this.frustum = new THREE.Frustum();
     this.shape = new THREE.Mesh(new THREE.CylinderGeometry(LOAF.radius * 0.8, LOAF.radius, LOAF.height, 32));
@@ -180,7 +180,7 @@ export class Kitchen {
       [this.oven.doorBox, () => this.ovenTarget(ray)],
       [this.knife.box, () => this.knifeTarget()],
     ];
-    if (this.onBoard) candidates.push([this.loafBox(new THREE.Vector3(BOARD.x, BOARD.y + 0.02, BOARD.z)), () => this.boardTarget()]);
+    if (this.onBoard) candidates.push([this.loafBox(new THREE.Vector3(BOARD.x, BOARD.y + LOAF.height / 2, BOARD.z)), () => this.boardTarget()]);
     let nearest = null;
     for (const [box, resolve] of candidates) {
       const hit = this.hit(box, ray);
@@ -228,7 +228,7 @@ export class Kitchen {
     const loaf = this.cutting && this.onBoard;
     if (loaf) {
       this.caster.setFromCamera(this.aim, this.camera);
-      const aimed = this.hit(this.loafBox(new THREE.Vector3(BOARD.x, BOARD.y + 0.02, BOARD.z)), this.caster.ray.clone());
+      const aimed = this.hit(this.loafBox(new THREE.Vector3(BOARD.x, BOARD.y + LOAF.height / 2, BOARD.z)), this.caster.ray.clone());
       const cut = this.knife.update(dt, time, aimed && loaf.slit < 1 ? loaf : null);
       loaf.goal.position.z = BOARD.z + (cut ? Math.sin(this.knife.phase) * 0.0022 : 0);
       if (loaf.slit >= 1) {
