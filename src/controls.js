@@ -72,7 +72,7 @@ export class Controls {
     this.mouse.copy(this.toScreen(event));
     if (!this.locked) {
       if (this.working) this.aim(this.mouse);
-      else if (event.buttons & 1) this.player.look(event.movementX, event.movementY);
+      else if (event.buttons & 1) this.player.look(-event.movementX, -event.movementY);
       return;
     }
     const care = this.working ? 0.45 : 1;
@@ -115,7 +115,7 @@ export class Controls {
       return;
     }
     if (finger.role === 'press') this.aim(this.toScreen(event));
-    else this.player.look(dx * TOUCH_LOOK, dy * TOUCH_LOOK);
+    else this.player.look(-dx * TOUCH_LOOK, -dy * TOUCH_LOOK);
     finger.travelled += Math.hypot(dx, dy);
     finger.x = event.clientX;
     finger.y = event.clientY;
