@@ -15,6 +15,7 @@ ROAD_Z = -0.12
 ASPECT = {**dict.fromkeys(("kres", "volt", "mera", "ork"), 900 / 2048),
           **dict.fromkeys(("zoko", "tilt", "vibe", "dose", "bomb"), 0.5), "miete": 0.25, "kevin": 0.25, "mess_a": 0.5, "mess_b": 0.5, "mess_c": 2.0}
 WEST, EAST = -25.0, 29.0
+STOCKED = ("spaeti", "pharmacy")
 
 
 def define_materials():
@@ -68,6 +69,8 @@ def define_materials():
         mat(f"window_{i}", diff=G / f"window_{i}.png", emit=(0.75, 0.9, 0.7, 0.45)[i])
     for name in ("spaeti", "bakery", "pharmacy"):
         mat(f"shelves_{name}", diff=G / f"shelves_{name}.png", rough=0.7)
+    for name in STOCKED:
+        mat(f"counter_{name}", diff=G / f"counter_{name}.png", rough=0.4, alpha=True)
     for name in ("spaeti", "bakery", "pharmacy", "friseur"):
         mat(f"shop_{name}", diff=G / f"shop_{name}.png", emit=1.1)
     mat("shop_light", "#fff0d8", emit=7.0)
@@ -141,6 +144,7 @@ def shopfront(x0, x1, name, door_side, shut=()):
     depth = 2.4
     back = -depth
     sign(SOLID, f"shelves_{name}", ((x0 + x1) / 2, back, 1.45), (0, 1, 0), x1 - x0, 2.9)
+    grid_quad(SOLID, "interior", (x1, back - 0.01, 2.8), (-1, 0, 0), (0, 0, 1), x1 - x0, 0.3, 0.6)
     grid_quad(SOLID, "interior", (x0, 0, 0), (0, -1, 0), (0, 0, 1), depth, 3.1, 0.6)
     grid_quad(SOLID, "interior", (x1, back, 0), (0, 1, 0), (0, 0, 1), depth, 3.1, 0.6)
     grid_quad(SOLID, "stone", (x0, back, 0.01), (1, 0, 0), (0, 1, 0), x1 - x0, depth, 0.6)
@@ -149,9 +153,9 @@ def shopfront(x0, x1, name, door_side, shut=()):
         x = x0 + (x1 - x0) * (k + 0.5) / 3
         box(GLOW, "shop_light", x - 0.5, -1.5, 3.06, x + 0.5, -1.35, 3.09, 0)
     box(SOLID, "trim", x0 + 0.4, -1.7, 0, x1 - 1.6, -1.15, 0.95, 0.01)
-    for k in range(7):
-        x = x0 + 0.6 + k * (x1 - x0 - 2.4) / 6
-        box(SOLID, ("car_paint", "post_yellow", "frame_white", "door_green")[k % 4], x - 0.09, -1.5, 0.95, x + 0.09, -1.3, 1.12 + 0.05 * (k % 3), 0.01)
+    if name in STOCKED:
+        left, right = x0 + 0.45, x1 - 1.65
+        sign(SOLID, f"counter_{name}", ((left + right) / 2, -1.25, 0.95 + (right - left) * 0.34 / 4.4 / 2), (0, 1, 0), right - left, (right - left) * 0.34 / 4.4)
     for a in [(x0, base - 0.08, x1, base), (x0, top, x1, top + 0.08)]:
         box(SOLID, "frame_dark", a[0], -0.14, a[1], a[2], -0.04, a[3], 0.006)
     box(SOLID, "stone", x0, -0.12, 0, x1, 0.02, base - 0.08, 0.01)
