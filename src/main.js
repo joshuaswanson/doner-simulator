@@ -37,6 +37,7 @@ import { isLoose, liftable, Props } from './props.js';
 import { Scraps } from './scraps.js';
 import { Shadows } from './shadows.js';
 import { KitchenSink, openWorktop } from './sink.js';
+import { shareExponent, TexturePacker } from './packing.js';
 import { Slicer } from './slicer.js';
 import { Ambience } from './sound.js';
 import { Solids } from './solids.js';
@@ -64,26 +65,51 @@ const scene = new THREE.Scene();
 scene.background = NIGHT_SKY;
 const camera = new THREE.PerspectiveCamera(64, 1, 0.04, 120);
 
-const splash = new Splash(document.querySelector('#splash'));
+const splash = new Splash(document.querySelector('#splash'), HANDHELD ? 2 : Infinity);
 const exr = new EXRLoader();
-const models = new GLTFLoader().setDRACOLoader(new DRACOLoader().setDecoderPath(`${import.meta.env.BASE_URL}draco/`));
+const draco = new DRACOLoader().setDecoderPath(`${import.meta.env.BASE_URL}draco/`).setWorkerLimit(HANDHELD ? 1 : 4);
+const models = new GLTFLoader().setDRACOLoader(draco);
+const packer = HANDHELD && TexturePacker.supported(renderer) ? new TexturePacker(renderer) : null;
+packer?.serve(models);
 const json = new THREE.FileLoader().setResponseType('json');
 const binary = new THREE.FileLoader().setResponseType('arraybuffer');
 const bitmaps = new THREE.ImageBitmapLoader().setOptions({ colorSpaceConversion: 'none', ...(HANDHELD && { resizeWidth: 2048, resizeQuality: 'high' }) });
+const blobs = new THREE.FileLoader().setResponseType('blob');
 const load = (loader, url) => splash.load(loader, url, ASSET_SIZES[url.slice(COMMON.length + 1)]);
 
 async function loadLight(name) {
   const texture = await load(exr, `${ASSETS}/light_${name}.exr`);
   texture.minFilter = texture.magFilter = THREE.LinearFilter;
-  return texture;
+  if (name.startsWith('spit')) return texture;
+  const shared = shareExponent(texture);
+  if (HANDHELD) renderer.initTexture(shared);
+  return shared;
+}
+
+async function loadRoom(name) {
+  const model = await load(models, `${ASSETS}/${name}.glb`);
+  if (HANDHELD) moveToCard(model.scene);
+  return model;
+}
+
+/** Uploads a model's pictures at once, so that main memory never holds those of every room together, and halves its corner lists where they fit in 16 bits. */
+function moveToCard(model) {
+  model.traverse(({ geometry, material }) => {
+    if (!geometry) return;
+    sharpen(material);
+    for (const value of Object.values(material)) if (value?.isTexture) renderer.initTexture(value);
+    if (geometry.index && geometry.attributes.position.count < 0xffff) geometry.setIndex(new THREE.BufferAttribute(Uint16Array.from(geometry.index.array), 1));
+  });
 }
 
 async function loadCutMeat(kind, colorSpace) {
-  const texture = new THREE.CanvasTexture(await load(bitmaps, `${COMMON}/meat_cut_${kind}.webp`));
+  const url = `${COMMON}/meat_cut_${kind}.webp`;
+  const texture = packer ? await packer.pack(await load(blobs, url), { gamma: colorSpace === THREE.SRGBColorSpace }) : new THREE.CanvasTexture(await load(bitmaps, url));
   texture.wrapS = texture.wrapT = THREE.RepeatWrapping;
   texture.flipY = false;
   texture.colorSpace = colorSpace;
   texture.anisotropy = HANDHELD ? 4 : 16;
+  if (HANDHELD) renderer.initTexture(texture);
   return texture;
 }
 
@@ -96,21 +122,21 @@ function asGltfLightmap(texture) {
 
 async function loadShop() {
   const [gltf, shellLight, fixtureLight, streetLight, kalbLight, haehnchenLight, street, slicer, colliders, washroomLight, washroom, shapes, bread, backroomLight, backroom, extinguisher, bareShell, bareFixtures, bareWashroom, bareBackroom, shopProps, washroomProps, backroomProps, , cutFace, cutRelief] = await Promise.all([
-    load(models, `${ASSETS}/shop.glb`),
+    loadRoom('shop'),
     loadLight('shell'),
     loadLight('fix'),
     loadLight('street'),
     loadLight('spit_kalb'),
     loadLight('spit_haehnchen'),
-    load(models, `${ASSETS}/street.glb`),
-    load(models, `${ASSETS}/slicer.glb`),
+    loadRoom('street'),
+    loadRoom('slicer'),
     load(json, `${COMMON}/colliders.json`),
     loadLight('wc'),
-    load(models, `${ASSETS}/wc.glb`),
+    loadRoom('wc'),
     load(json, `${COMMON}/liquids.json`),
     load(models, `${ASSETS}/bread.glb`),
     loadLight('backroom'),
-    load(models, `${ASSETS}/backroom.glb`),
+    loadRoom('backroom'),
     load(models, `${COMMON}/extinguisher.glb`),
     ...['shell', 'fix', 'wc', 'backroom'].map((name) => loadLight(`${name}_bare`)),
     ...['shop', 'wc', 'backroom'].map((name) => load(json, `${COMMON}/props_${name}.json`)),
@@ -118,6 +144,8 @@ async function loadShop() {
     loadCutMeat('diff', THREE.SRGBColorSpace),
     loadCutMeat('nor', THREE.NoColorSpace),
   ]);
+  packer?.finish();
+  draco.dispose();
   const lightmaps = { shell: asGltfLightmap(shellLight), fix: asGltfLightmap(fixtureLight), street: asGltfLightmap(streetLight), wc: asGltfLightmap(washroomLight), back: asGltfLightmap(backroomLight) };
   const bare = { shell: bareShell, fix: bareFixtures, wc: bareWashroom, back: bareBackroom };
   const loose = { shop: shopProps, washroom: washroomProps, backroom: backroomProps };
@@ -317,14 +345,30 @@ function hangMirror(mesh) {
   return glass;
 }
 
+/** For models nothing measures or takes apart later: frees their shapes from main memory once the graphics card has them. */
+function keepOnlyOnCard(model) {
+  model.traverse(({ geometry }) => {
+    if (!geometry) return;
+    geometry.computeBoundingSphere();
+    for (const attribute of [...Object.values(geometry.attributes), geometry.index]) {
+      attribute?.onUpload(function () {
+        this.array = new this.array.constructor(0);
+      });
+    }
+  });
+}
+
 function captureProbes(hidden, streetSurfaces, washroomSurfaces, backroomSurfaces) {
   const prefilter = new THREE.PMREMGenerator(renderer);
-  const cubes = [PROBE_CUSTOMER, PROBE_STAFF, PROBE_STREET, PROBE_WASHROOM, PROBE_BACKROOM].map((position) => {
-    const target = new THREE.WebGLCubeRenderTarget(HANDHELD ? 512 : 1024, { type: THREE.HalfFloatType, generateMipmaps: true, minFilter: THREE.LinearMipmapLinearFilter });
+  const sharpest = HANDHELD ? 512 : 1024;
+  const cubes = [
+    [PROBE_CUSTOMER, sharpest], [PROBE_STAFF, sharpest], [PROBE_STREET, sharpest / 2], [PROBE_WASHROOM, sharpest], [PROBE_BACKROOM, sharpest / 2],
+  ].map(([position, size]) => {
+    const target = new THREE.WebGLCubeRenderTarget(size, { type: THREE.HalfFloatType, generateMipmaps: true, minFilter: THREE.LinearMipmapLinearFilter });
     const cube = new THREE.CubeCamera(0.05, 100, target);
     cube.position.copy(position);
     scene.add(cube);
-    return { cube, target };
+    return { cube, target, soft: null };
   });
   hidden.forEach((mesh) => (mesh.visible = false));
   const toneMapping = renderer.toneMapping;
@@ -332,7 +376,7 @@ function captureProbes(hidden, streetSurfaces, washroomSurfaces, backroomSurface
   const bounces = 3;
   for (let bounce = 0; bounce < bounces; bounce++) {
     cubes.forEach(({ cube }) => cube.update(renderer, scene));
-    const [customer, staff, outside, washroom, backroom] = cubes.map(({ target }) => prefilter.fromCubemap(target.texture).texture);
+    const [customer, staff, outside, washroom, backroom] = cubes.map((probe) => (probe.soft = prefilter.fromCubemap(probe.target.texture, probe.soft)).texture);
     scene.environment = customer;
     probes.staffMap.value = staff;
     probes.streetMap.value = outside;
@@ -349,6 +393,8 @@ function captureProbes(hidden, streetSurfaces, washroomSurfaces, backroomSurface
   probes.washroomSharp.value = cubes[3].target.texture;
   probes.backroomSharp.value = cubes[4].target.texture;
   cubes.forEach(({ cube }) => scene.remove(cube));
+  cubes[2].target.dispose();
+  prefilter.dispose();
 }
 
 const gradeShader = {
@@ -438,6 +484,7 @@ scene.add(assets.backroom);
 assets.backroom.updateMatrixWorld(true);
 const washroomParts = dressSideRoom({ room: assets.washroom, lightmap: assets.lightmaps.wc, bare: assets.bare.wc, setting: 'washroom', shop: assets.shop });
 const backroomParts = dressSideRoom({ room: assets.backroom, lightmap: assets.lightmaps.back, bare: assets.bare.back, setting: 'backroom', shop: assets.shop });
+if (HANDHELD) keepOnlyOnCard(assets.street);
 captureProbes([...dressed.glass, ...dressed.spits.map(({ mesh }) => mesh)], street.surfaces, washroomParts.surfaces, backroomParts.surfaces);
 volume.washroomLight.value.setFromVector3(lightNear(washroomParts.fixtures, PROBE_WASHROOM, 1.5));
 volume.backroomLight.value.setFromVector3(lightNear(backroomParts.fixtures, PROBE_BACKROOM, 1.5));
@@ -586,6 +633,7 @@ function frame(now) {
 
 if (import.meta.env.DEV) window.shop = { renderer, scene, camera, player, bloom, frame, dressed, slicer, controls, washroom, backroom, fridges, extinguisher, clocks, fryer, kitchen, sink, drinks, bin, solids, tongs, scraps, droplets, pastimes, physics, props, thrower, shadows, looseTools };
 
+if (HANDHELD) renderer.domElement.addEventListener('webglcontextrestored', () => location.reload());
 renderer.setAnimationLoop(frame);
 renderer.domElement.classList.add('ready');
 splash.leave();

@@ -5,8 +5,10 @@ const ARRIVED = 0.0005;
 
 /** The logo shown while loading: meat stacks up on the spit while a percentage counts beside it. */
 export class Splash {
-  constructor(element) {
+  constructor(element, atOnce = Infinity) {
     this.element = element;
+    this.vacant = atOnce;
+    this.waiting = [];
     this.unstacked = element.querySelector('.bare');
     this.slots = [...element.querySelectorAll('#count > path')];
     this.parts = [];
@@ -21,8 +23,13 @@ export class Splash {
   async load(loader, url, size) {
     const part = { size, done: 0 };
     this.parts.push(part);
+    if (this.vacant > 0) this.vacant--;
+    else await new Promise((start) => this.waiting.push(start));
     const loaded = await loader.loadAsync(url, (event) => this.advance(part, Math.min(1, event.loaded / size) * DOWNLOADED));
     this.advance(part, 1);
+    const next = this.waiting.shift();
+    if (next) next();
+    else this.vacant++;
     return loaded;
   }
 
