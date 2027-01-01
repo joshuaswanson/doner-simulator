@@ -9,7 +9,10 @@ const THINNEST = 0.0007;
 const SHOULDER = { reach: 1.7, step: 0.003, rise: 0.32 };
 const PASS_GAP_SECONDS = 1.2;
 const UNCUT = 1;
-const REBROWN_SECONDS = 140;
+const LEAST = 0.0002;
+const ROUGHEST = 0.008;
+const SLIVER = 4;
+const CRISP_SECONDS = 100;
 const toHalf = THREE.DataUtils.toHalfFloat;
 
 export const BLADE_RADIUS = 0.05;
@@ -25,6 +28,8 @@ export class MeatSurface {
     this.cutAt = new Float32Array(AROUND * UP).fill(-1e6);
     this.passStart = Float32Array.from(this.raw);
     this.lastTouched = new Float32Array(AROUND * UP).fill(-1e6);
+    this.crispStart = new Float32Array(AROUND * UP).fill(1);
+    this.crisp = 1;
     this.texels = new Uint16Array(AROUND * UP * 2);
     this.cuts = new THREE.DataTexture(this.texels, AROUND, UP, THREE.RGFormat, THREE.HalfFloatType);
     this.cuts.wrapS = THREE.RepeatWrapping;
@@ -85,7 +90,7 @@ export class MeatSurface {
   }
 
   write(cell) {
-    this.texels[cell * 2] = toHalf(Math.min(this.limit[cell], this.raw[cell] + 0.008));
+    this.texels[cell * 2] = toHalf(this.limit[cell] === UNCUT ? this.raw[cell] + ROUGHEST : this.limit[cell]);
     this.texels[cell * 2 + 1] = toHalf(Math.max(this.cutAt[cell], -400));
   }
 
@@ -111,6 +116,11 @@ export class MeatSurface {
   /** Surface the blade met when it last arrived at this cell, so one rotation only takes one slice. */
   uncutThisPass(cell, time) {
     return time - this.lastTouched[cell] < PASS_GAP_SECONDS ? this.passStart[cell] : Math.min(this.raw[cell], this.limit[cell]);
+  }
+
+  /** How far the heat has turned a cut back into crust: 0 when fresh, 1 when crisp. */
+  browned(cell, time) {
+    return Math.min(1, (time - this.cutAt[cell]) / CRISP_SECONDS);
   }
 
   /** Mean surface radius, slope and depth already removed under the blade, used to lay it flat against the meat. */
@@ -164,6 +174,8 @@ export class MeatSurface {
     const rows = Math.ceil(((BLADE_RADIUS * SHOULDER.reach) / this.height) * UP);
     const cellHeight = this.height / UP;
     let removed = 0;
+    let crisp = 0;
+    let trimmed = false;
     for (let dr = -rows; dr <= rows; dr++) {
       const v = y + dr * cellHeight;
       if (v < 0.004 || v > this.height - 0.004) continue;
@@ -174,21 +186,68 @@ export class MeatSurface {
         const beyond = Math.hypot(across, up) - BLADE_RADIUS;
         if (beyond > 0 && (Math.abs(across) > BLADE_RADIUS * 0.5 || Math.abs(up) < BLADE_RADIUS * 0.8)) continue;
         const cell = this.cell(local + offset, v);
+        if (time - this.lastTouched[cell] >= PASS_GAP_SECONDS) this.crispStart[cell] = this.browned(cell, time);
         this.passStart[cell] = this.uncutThisPass(cell, time);
         this.lastTouched[cell] = time;
         const before = Math.min(this.raw[cell], this.limit[cell]);
         const flat = (this.plane + slope * up) / Math.cos(offset);
         const pressed = beyond < -BLADE_RADIUS * 0.12 ? this.passStart[cell] - THINNEST : Infinity;
         const after = Math.max(CORE_RADIUS, beyond > 0 ? flat + SHOULDER.step + beyond * SHOULDER.rise : Math.min(flat, pressed));
-        if (after >= before - 0.0002) continue;
-        removed += (before - after) * cellHeight * before * ((Math.PI * 2) / AROUND) * 1e6;
+        if (after >= before - LEAST) {
+          if (after < this.limit[cell] - LEAST) {
+            this.limit[cell] = after;
+            this.cutAt[cell] = time;
+            this.write(cell);
+            trimmed = true;
+          }
+          continue;
+        }
+        const taken = (before - after) * cellHeight * before * ((Math.PI * 2) / AROUND) * 1e6;
+        removed += taken;
+        crisp += taken * this.crispStart[cell];
         this.limit[cell] = after;
         this.cutAt[cell] = time;
         this.write(cell);
       }
     }
-    if (removed) this.cuts.needsUpdate = true;
+    trimmed = this.tearSlivers(local, y, columns, rows, time) || trimmed;
+    if (removed || trimmed) this.cuts.needsUpdate = true;
+    if (removed) {
+      this.crisp = crisp / removed;
+    }
     return removed;
+  }
+
+  /** Narrow ridges left between two cuts come away with the slice. */
+  tearSlivers(local, y, columns, rows, time) {
+    const middle = this.cell(local, y);
+    const [row, column] = [Math.floor(middle / AROUND), middle % AROUND];
+    const cellAt = (r, c) => THREE.MathUtils.clamp(r, 0, UP - 1) * AROUND + ((c + AROUND) % AROUND);
+    const stands = (cell) => this.limit[cell] > this.raw[cell];
+    const cutBeside = (r, c, dr, dc) => {
+      for (let step = 1; step <= SLIVER; step++) {
+        const cell = cellAt(r + dr * step, c + dc * step);
+        if (!stands(cell)) return this.limit[cell];
+      }
+      return null;
+    };
+    let torn = false;
+    for (let r = Math.max(1, row - rows); r <= Math.min(UP - 2, row + rows); r++) {
+      for (let c = column - columns; c <= column + columns; c++) {
+        const cell = cellAt(r, c);
+        if (!stands(cell)) continue;
+        for (const [dr, dc] of [[0, 1], [1, 0]]) {
+          const [before, after] = [cutBeside(r, c, -dr, -dc), cutBeside(r, c, dr, dc)];
+          if (before === null || after === null) continue;
+          this.limit[cell] = Math.min(this.raw[cell], (before + after) / 2);
+          this.cutAt[cell] = time;
+          this.write(cell);
+          torn = true;
+          break;
+        }
+      }
+    }
+    return torn;
   }
 
   release() {
@@ -243,12 +302,14 @@ export const meatShader = {
     if ( crust > 0.02 ) transformed.xz *= min( crust, stand ) / crust;`,
   fragmentHead: /* glsl */ `
     ${doneness}
+    const vec2 NEW_CRUST = vec2( 0.37, 0.23 );
     uniform sampler2D cuts;
     uniform sampler2D cutFace;
     uniform sampler2D cutRelief;
     uniform float cutTime;
     varying vec4 vMeat;
     float rawness = 0.0;
+    float open = 0.0;
     float juice = 0.0;
     float hollow = 1.0;
     vec3 cutBumps = vec3( 0.0, 0.0, 1.0 );
@@ -264,15 +325,21 @@ export const meatShader = {
     float ragged = ( texture2D( roughnessMap, vMapUv ).r - 0.72 ) * 0.0030;
     float shaved = smoothstep( 0.0002, 0.0010, vMeat.w - cutHere.r + ragged ) * smoothstep( - 390.0, - 250.0, cutHere.g );
     if ( shaved > 0.001 ) {
-      float fresh = exp( - max( cutTime - cutHere.g, 0.0 ) / ${REBROWN_SECONDS}.0 );
+      float heated = clamp( ( cutTime - cutHere.g ) / ${CRISP_SECONDS}.0, 0.0, 1.0 );
+      vec2 place = vec2( atan( - vMeat.z, vMeat.x ) * 0.16, vMeat.y );
+      float eager = 0.55 * section.b + 0.45 * mix( mtGrain( place * 42.0 ), mtGrain( place * 130.0 ), 0.4 ) - 0.5;
+      float golden = smoothstep( 0.06, 0.55, heated + eager * 0.35 );
+      float crusted = smoothstep( 0.50, 0.92, heated + eager * 0.55 );
+      crusted = max( crusted, smoothstep( 0.92, 1.0, heated ) );
       vec3 juicy = textureGrad( cutFace, cutUv, cutDx, cutDy ).rgb;
       float deep = clamp( ( vMeat.w - cutHere.r ) / ${PALE_DEPTH.toFixed(3)}, 0.0, 1.0 );
       juicy = cookedThrough( juicy, deep );
-      vec3 seared = mix( juicy * vec3( 0.50, 0.34, 0.24 ), diffuseColor.rgb, 0.45 );
-      float singed = smoothstep( 0.55, 1.0, 1.0 - fresh + 0.35 * ( section.b - 0.5 ) );
-      diffuseColor.rgb = mix( diffuseColor.rgb, mix( seared, juicy, clamp( fresh - 0.3 * singed, 0.0, 1.0 ) ), shaved );
+      vec3 skinned = texture2D( map, vMapUv + NEW_CRUST ).rgb;
+      vec3 toasted = mix( juicy * vec3( 0.68, 0.47, 0.31 ), skinned, 0.25 );
+      diffuseColor.rgb = mix( diffuseColor.rgb, mix( mix( juicy, toasted, golden ), skinned, crusted ), shaved );
       cutBumps = vec3( section.xy * 2.0 - 1.0, section.b );
-      rawness = shaved * fresh;
+      rawness = shaved * ( 1.0 - golden );
+      open = shaved * ( 1.0 - crusted );
     }
     vec2 skin = vec2( atan( - vMeat.z, vMeat.x ) * 0.16, vMeat.y );
     float pooled = smoothstep( 0.40, 0.74, mtGrain( skin * vec2( 34.0, 26.0 ) ) * 0.6 + mtGrain( skin * vec2( 90.0, 60.0 ) ) * 0.4 );
@@ -280,13 +347,14 @@ export const meatShader = {
     juice = clamp( pooled * 0.75 + running * 0.45 + rawness * 0.35, 0.0, 1.0 );
     diffuseColor.rgb *= mix( vec3( 1.0 ), vec3( 0.86, 0.79, 0.72 ), juice );
     vec3 morsel = texture2D( map, vMapUv * vec2( 2.5, 4.0 ) + 0.21 ).rgb;
-    diffuseColor.rgb *= 0.80 + 0.46 * dot( morsel, vec3( 0.4, 0.4, 0.2 ) ) * ( 1.0 - 0.6 * shaved ) + 0.12 * shaved;`,
+    diffuseColor.rgb *= 0.80 + 0.46 * dot( morsel, vec3( 0.4, 0.4, 0.2 ) ) * ( 1.0 - 0.6 * open ) + 0.12 * open;`,
   roughness: /* glsl */ `
-    hollow = mix( texture2D( roughnessMap, vRoughnessMapUv ).r, cutBumps.z, shaved );
+    hollow = mix( texture2D( roughnessMap, vRoughnessMapUv + NEW_CRUST * step( 0.5, shaved ) ).r, cutBumps.z, open );
     roughnessFactor = mix( roughnessFactor, 0.34, rawness * 0.8 );
     roughnessFactor = mix( roughnessFactor, 0.15, juice * 0.88 );`,
   relief: /* glsl */ `
     vec2 grit = texture2D( normalMap, vNormalMapUv * vec2( 2.5, 4.0 ) + 0.21 ).xy * 2.0 - 1.0;
-    vec3 bumps = mix( mapN, vec3( cutBumps.xy * 1.5, 1.0 ), shaved );
+    vec3 skinned = texture2D( normalMap, vNormalMapUv + NEW_CRUST ).xyz * 2.0 - 1.0;
+    vec3 bumps = mix( mix( mapN, vec3( skinned.xy * normalScale, skinned.z ), shaved ), vec3( cutBumps.xy * 1.5, 1.0 ), open );
     normal = normalize( tbn * vec3( bumps.xy + grit * 0.45 * ( 1.0 - 0.7 * juice ), bumps.z ) );`,
 };

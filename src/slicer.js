@@ -217,8 +217,8 @@ export class Slicer {
 
   cut({ surface, angle }, dt, time) {
     const { outward, height, depth } = this.contactFrame;
-    const cooked = 1 - THREE.MathUtils.clamp(depth / PALE_DEPTH, 0, 1);
     const removed = surface.shave(angle, height, time);
+    const cooked = Math.max(1 - THREE.MathUtils.clamp(depth / PALE_DEPTH, 0, 1), surface.crisp);
     this.volume = Math.min(this.volume + removed, 40);
     this.allowance = Math.min(this.allowance + dt * MOST_FLAKES_PER_SECOND, 2);
     this.growStrips({ surface, outward, removed, cooked }, dt, time);
