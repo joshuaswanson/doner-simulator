@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { inHandDepth, inHandHead, inHandUniforms } from './inhand.js';
 import { bendGlsl } from './limp.js';
 import { doneness } from './meat.js';
+import { Overlap } from './overlap.js';
 
 const PER_SHAPE = 250;
 const SHAPES = 6;
@@ -175,6 +176,8 @@ export class Flakes {
     this.shadows.frustumCulled = false;
     for (let i = 0; i < PER_SHAPE * SHAPES; i++) this.shadows.setMatrixAt(i, new THREE.Matrix4().makeScale(0, 0, 0));
     scene.add(this.shadows);
+    this.overlap = new Overlap();
+    this.reshade = false;
     this.turn = 0;
     this.heaps = new Map();
     this.unbending = new Set();
@@ -261,13 +264,15 @@ export class Flakes {
     this.scale.set(piece.length * 0.5 * lying + spread, 1, 0.0072 * piece.size + spread);
     this.shadows.setMatrixAt(i, this.matrix.compose(at, turn, this.scale));
     this.shadows.instanceMatrix.needsUpdate = true;
-    this.strength.setX(i, 0.50 * Math.exp(-height * 34));
-    this.strength.needsUpdate = true;
+    this.overlap.set(i, at, Math.sqrt(this.scale.x * this.scale.z), 0.50 * Math.exp(-height * 34));
+    this.reshade = true;
   }
 
   lift(piece) {
-    this.strength.setX(this.shapes.indexOf(piece.shape) * PER_SHAPE + piece.index, 0);
-    this.strength.needsUpdate = true;
+    const i = this.shapes.indexOf(piece.shape) * PER_SHAPE + piece.index;
+    this.overlap.remove(i);
+    this.strength.setX(i, 0);
+    this.reshade = true;
   }
 
   /** Draws a piece as bent as it is. */
@@ -390,6 +395,8 @@ export class Flakes {
 
   update(dt) {
     this.unbend(dt);
+    if (this.reshade) this.overlap.share(this.strength);
+    this.reshade = false;
     for (const shape of this.shapes) {
       let moved = false;
       for (const piece of shape.pieces) {
