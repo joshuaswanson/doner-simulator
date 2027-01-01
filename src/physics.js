@@ -363,17 +363,24 @@ export class Physics {
     if (y > WATER.rises || drift < 1) rigid.setLinvel({ x: x * drift, y: Math.min(y, WATER.rises), z: z * drift }, true);
   }
 
-  /** The first touch between two bodies wakes both, so what was put in its place is laid to rest once it touches its neighbours. */
+  /** The first touch between two bodies wakes both, so what was put in its place is laid to rest once it touches its neighbours, unless one of those was moving already. */
   layToRest() {
     if (!this.placed.length) return;
+    const moving = new Set([...this.of.values()].filter(({ rigid }) => !rigid.isSleeping()));
     this.world.timestep = INSTANT;
     this.world.step();
     this.world.timestep = STEP;
-    for (const { thing, rigid } of this.placed) {
-      if (this.of.get(thing)?.rigid !== rigid) continue;
-      rigid.setLinvel({ x: 0, y: 0, z: 0 }, false);
-      rigid.setAngvel({ x: 0, y: 0, z: 0 }, false);
-      rigid.sleep();
+    const seen = new Set();
+    for (const body of this.placed) {
+      if (seen.has(body) || this.of.get(body.thing) !== body) continue;
+      const cluster = [...this.touching(body)];
+      cluster.forEach((each) => seen.add(each));
+      if (cluster.some((each) => moving.has(each))) continue;
+      for (const { rigid } of cluster) {
+        rigid.setLinvel({ x: 0, y: 0, z: 0 }, false);
+        rigid.setAngvel({ x: 0, y: 0, z: 0 }, false);
+        rigid.sleep();
+      }
     }
     this.placed = [];
   }
