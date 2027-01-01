@@ -24,6 +24,7 @@ import { Fryer } from './fryer.js';
 import { MeatSurface } from './meat.js';
 import { Kitchen } from './kitchen.js';
 import { useLightVolume, volume } from './lightvolume.js';
+import { become, evenLight, LightReader } from './lightmaps.js';
 import { lightNear } from './liquid.js';
 import { seeThrough } from './inhand.js';
 import { LooseTool } from './loosetool.js';
@@ -32,13 +33,14 @@ import { Pastimes } from './pastimes.js';
 import { Physics } from './physics.js';
 import { Player } from './player.js';
 import { dustable } from './powder.js';
-import { PROBE_BACKROOM, PROBE_CUSTOMER, PROBE_STAFF, PROBE_STREET, PROBE_WASHROOM, SPITS } from './room.js';
+import { PROBE_BACKROOM, PROBE_STREET, PROBE_WASHROOM, SPITS } from './room.js';
 import { isLoose, liftable, Props } from './props.js';
 import { Salad, saladShapes } from './salad.js';
 import { Scraps } from './scraps.js';
 import { Shadows } from './shadows.js';
 import { KitchenSink, openWorktop } from './sink.js';
-import { shareExponent, TexturePacker } from './packing.js';
+import { TexturePacker } from './packing.js';
+import { Reflections } from './reflections.js';
 import { Slicer } from './slicer.js';
 import { Ambience } from './sound.js';
 import { Solids } from './solids.js';
@@ -76,15 +78,19 @@ const json = new THREE.FileLoader().setResponseType('json');
 const binary = new THREE.FileLoader().setResponseType('arraybuffer');
 const bitmaps = new THREE.ImageBitmapLoader().setOptions({ colorSpaceConversion: 'none', ...(HANDHELD && { resizeWidth: 2048, resizeQuality: 'high' }) });
 const blobs = new THREE.FileLoader().setResponseType('blob');
+const lights = new LightReader();
 const load = (loader, url) => splash.load(loader, url, ASSET_SIZES[url.slice(COMMON.length + 1)]);
 
 async function loadLight(name) {
-  const texture = await load(exr, `${ASSETS}/light_${name}.exr`);
-  texture.minFilter = texture.magFilter = THREE.LinearFilter;
-  if (name.startsWith('spit')) return texture;
-  const shared = shareExponent(texture);
-  if (HANDHELD) renderer.initTexture(shared);
-  return shared;
+  const url = `${ASSETS}/light_${name}.exr`;
+  if (name.startsWith('spit')) {
+    const texture = await load(exr, url);
+    texture.minFilter = texture.magFilter = THREE.LinearFilter;
+    return texture;
+  }
+  const texture = await lights.read(await load(binary, url));
+  if (HANDHELD) renderer.initTexture(texture);
+  return texture;
 }
 
 async function loadRoom(name) {
@@ -121,38 +127,37 @@ function asGltfLightmap(texture) {
   return texture;
 }
 
+const SIDE_LIGHTS = ['wc', 'backroom', 'shell_bare', 'fix_bare', 'wc_bare', 'backroom_bare'];
+
 async function loadShop() {
-  const [gltf, shellLight, fixtureLight, streetLight, kalbLight, haehnchenLight, street, slicer, colliders, washroomLight, washroom, shapes, bread, backroomLight, backroom, extinguisher, bareShell, bareFixtures, bareWashroom, bareBackroom, shopProps, washroomProps, backroomProps, , cutFace, cutRelief] = await Promise.all([
+  const [gltf, shellLight, fixtureLight, kalbLight, haehnchenLight, slicer, colliders, washroom, shapes, bread, backroom, extinguisher, shopProps, washroomProps, backroomProps, , cutFace, cutRelief, outside, sideLights] = await Promise.all([
     loadRoom('shop'),
     loadLight('shell'),
     loadLight('fix'),
-    loadLight('street'),
     loadLight('spit_kalb'),
     loadLight('spit_haehnchen'),
-    loadRoom('street'),
     loadRoom('slicer'),
     load(json, `${COMMON}/colliders.json`),
-    loadLight('wc'),
     loadRoom('wc'),
     load(json, `${COMMON}/liquids.json`),
     load(models, `${ASSETS}/bread.glb`),
-    loadLight('backroom'),
     loadRoom('backroom'),
     load(models, `${COMMON}/extinguisher.glb`),
-    ...['shell', 'fix', 'wc', 'backroom'].map((name) => loadLight(`${name}_bare`)),
     ...['shop', 'wc', 'backroom'].map((name) => load(json, `${COMMON}/props_${name}.json`)),
     load(binary, `${COMMON}/light_volume.bin`).then(useLightVolume),
     loadCutMeat('diff', THREE.SRGBColorSpace),
     loadCutMeat('nor', THREE.NoColorSpace),
+    HANDHELD ? null : Promise.all([loadRoom('street'), loadLight('street')]),
+    HANDHELD ? SIDE_LIGHTS.map(() => evenLight({ r: 0, g: 0, b: 0 })) : Promise.all(SIDE_LIGHTS.map(loadLight)),
   ]);
-  packer?.finish();
-  draco.dispose();
-  const lightmaps = { shell: asGltfLightmap(shellLight), fix: asGltfLightmap(fixtureLight), street: asGltfLightmap(streetLight), wc: asGltfLightmap(washroomLight), back: asGltfLightmap(backroomLight) };
+  const [washroomLight, backroomLight, bareShell, bareFixtures, bareWashroom, bareBackroom] = sideLights;
+  const lightmaps = { shell: asGltfLightmap(shellLight), fix: asGltfLightmap(fixtureLight), wc: asGltfLightmap(washroomLight), back: asGltfLightmap(backroomLight) };
   const bare = { shell: bareShell, fix: bareFixtures, wc: bareWashroom, back: bareBackroom };
   const loose = { shop: shopProps, washroom: washroomProps, backroom: backroomProps };
   const spitLights = { spit_kalb: kalbLight, spit_haehnchen: haehnchenLight };
   const cutMeat = { face: cutFace, relief: cutRelief };
-  return { cutMeat, shop: gltf.scene, street: street.scene, slicer: slicer.scene, washroom: washroom.scene, bread: bread.scene, backroom: backroom.scene, extinguisher: extinguisher.scene, shapes, lightmaps, bare, loose, spitLights, colliders };
+  const street = outside && { model: outside[0].scene, light: asGltfLightmap(outside[1]) };
+  return { cutMeat, shop: gltf.scene, street, slicer: slicer.scene, washroom: washroom.scene, bread: bread.scene, backroom: backroom.scene, extinguisher: extinguisher.scene, shapes, lightmaps, bare, sideLights, loose, spitLights, colliders };
 }
 
 const GROUPS = /^(shell|fix|vtx|emit|glass|ovendoor|ovenglass|spit_\w+|street|streetvtx|streetemit|wc|wcvtx|wcemit|wcmirror|wcpump|wcflush(big|small)|door|back|backvtx|backemit|backdoor|backscreen|fridge(door|glass)(left|right)|(clock|back)(hour|minute|second))$/;
@@ -246,10 +251,10 @@ function litByVertices(mesh) {
   mesh.geometry.deleteAttribute('color');
 }
 
-function dressStreet({ street, lightmaps }) {
-  const dressed = { surfaces: [], small: [], lampGlow: null };
+function dressStreet({ model, light }) {
+  const dressed = { model, surfaces: [], small: [], lampGlow: null };
   const meshes = [];
-  street.traverse((node) => node.isMesh && meshes.push(node));
+  model.traverse((node) => node.isMesh && meshes.push(node));
   for (const mesh of meshes) {
     const material = (mesh.material = mesh.material.clone());
     material.vertexColors = false;
@@ -262,7 +267,7 @@ function dressStreet({ street, lightmaps }) {
     }
     dressed.surfaces.push(material);
     if (group === 'street') {
-      material.lightMap = lightmaps.street;
+      material.lightMap = light;
       useBakedLight(material, 'shell', { setting: 'street' });
     } else {
       litByVertices(mesh);
@@ -334,6 +339,15 @@ const mirrorGlass = {
     }`,
 };
 
+function openStreet(outside) {
+  scene.add(outside.model);
+  outside.model.updateMatrixWorld(true);
+  street = dressStreet(outside);
+  street.lampBrightness = street.lampGlow?.emissiveIntensity;
+  dressed.unmirrored.push(...street.small);
+  if (HANDHELD) keepOnlyOnCard(outside.model);
+}
+
 function hangMirror(mesh) {
   const bounds = new THREE.Box3().setFromObject(mesh);
   const size = bounds.getSize(new THREE.Vector3());
@@ -357,45 +371,6 @@ function keepOnlyOnCard(model) {
       });
     }
   });
-}
-
-function captureProbes(hidden, streetSurfaces, washroomSurfaces, backroomSurfaces) {
-  const prefilter = new THREE.PMREMGenerator(renderer);
-  const sharpest = HANDHELD ? 512 : 1024;
-  const cubes = [
-    [PROBE_CUSTOMER, sharpest], [PROBE_STAFF, sharpest], [PROBE_STREET, sharpest / 2], [PROBE_WASHROOM, sharpest], [PROBE_BACKROOM, sharpest / 2],
-  ].map(([position, size]) => {
-    const target = new THREE.WebGLCubeRenderTarget(size, { type: THREE.HalfFloatType, generateMipmaps: true, minFilter: THREE.LinearMipmapLinearFilter });
-    const cube = new THREE.CubeCamera(0.05, 100, target);
-    cube.position.copy(position);
-    scene.add(cube);
-    return { cube, target, soft: null };
-  });
-  hidden.forEach((mesh) => (mesh.visible = false));
-  const toneMapping = renderer.toneMapping;
-  renderer.toneMapping = THREE.NoToneMapping;
-  const bounces = 3;
-  for (let bounce = 0; bounce < bounces; bounce++) {
-    cubes.forEach(({ cube }) => cube.update(renderer, scene));
-    const [customer, staff, outside, washroom, backroom] = cubes.map((probe) => (probe.soft = prefilter.fromCubemap(probe.target.texture, probe.soft)).texture);
-    scene.environment = customer;
-    probes.staffMap.value = staff;
-    probes.streetMap.value = outside;
-    probes.washroomMap.value = washroom;
-    probes.backroomMap.value = backroom;
-    streetSurfaces.forEach((material) => (material.envMap = outside));
-    washroomSurfaces.forEach((material) => (material.envMap = washroom));
-    backroomSurfaces.forEach((material) => (material.envMap = backroom));
-  }
-  renderer.toneMapping = toneMapping;
-  hidden.forEach((mesh) => (mesh.visible = true));
-  probes.customerSharp.value = cubes[0].target.texture;
-  probes.staffSharp.value = cubes[1].target.texture;
-  probes.washroomSharp.value = cubes[3].target.texture;
-  probes.backroomSharp.value = cubes[4].target.texture;
-  cubes.forEach(({ cube }) => scene.remove(cube));
-  cubes[2].target.dispose();
-  prefilter.dispose();
 }
 
 const gradeShader = {
@@ -475,21 +450,34 @@ const assets = await loadShop();
 scene.add(assets.shop);
 assets.shop.updateMatrixWorld(true);
 const dressed = dressShop(assets);
-scene.add(assets.street);
-assets.street.updateMatrixWorld(true);
-const street = dressStreet(assets);
-dressed.unmirrored.push(...street.small);
 scene.add(assets.washroom);
 assets.washroom.updateMatrixWorld(true);
 scene.add(assets.backroom);
 assets.backroom.updateMatrixWorld(true);
 const washroomParts = dressSideRoom({ room: assets.washroom, lightmap: assets.lightmaps.wc, bare: assets.bare.wc, setting: 'washroom', shop: assets.shop });
 const backroomParts = dressSideRoom({ room: assets.backroom, lightmap: assets.lightmaps.back, bare: assets.bare.back, setting: 'backroom', shop: assets.shop });
-if (HANDHELD) keepOnlyOnCard(assets.street);
-captureProbes([...dressed.glass, ...dressed.spits.map(({ mesh }) => mesh)], street.surfaces, washroomParts.surfaces, backroomParts.surfaces);
+let street = null;
+if (assets.street) openStreet(assets.street);
+const dark = new THREE.Mesh(new THREE.PlaneGeometry(7, 4), new THREE.MeshBasicMaterial({ color: new THREE.Color(0.0035, 0.0035, 0.005), transparent: true, depthWrite: false, side: THREE.DoubleSide }));
+dark.position.set(2.3, 1.5, 0.15);
+if (!street) scene.add(dark);
+const shiny = [...dressed.glass, ...dressed.spits.map(({ mesh }) => mesh)];
 volume.washroomLight.value.setFromVector3(lightNear(washroomParts.fixtures, PROBE_WASHROOM, 1.5));
 volume.backroomLight.value.setFromVector3(lightNear(backroomParts.fixtures, PROBE_BACKROOM, 1.5));
-dressed.unmirrored.push(hangMirror(washroomParts.mirror));
+if (HANDHELD) {
+  const [washroomLight, backroomLight, bareShell, bareFixtures, bareWashroom, bareBackroom] = assets.sideLights;
+  for (const light of [washroomLight, bareWashroom]) become(light, evenLight(volume.washroomLight.value));
+  for (const light of [backroomLight, bareBackroom]) become(light, evenLight(volume.backroomLight.value));
+  become(bareShell, assets.lightmaps.shell);
+  become(bareFixtures, assets.lightmaps.fix);
+}
+const reflections = new Reflections(renderer, scene, HANDHELD ? 512 : 1024);
+reflections.serve(PROBE_WASHROOM, washroomParts.surfaces);
+reflections.serve(PROBE_BACKROOM, backroomParts.surfaces);
+reflections.serve(PROBE_STREET, street?.surfaces ?? []);
+reflections.capture(shiny);
+const washroomMirror = hangMirror(washroomParts.mirror);
+dressed.unmirrored.push(washroomMirror);
 
 const ambience = new Ambience();
 for (const gesture of ['pointerdown', 'keydown']) addEventListener(gesture, () => ambience.start(), { once: true });
@@ -574,7 +562,6 @@ function filmShop(eye, target) {
 }
 
 const burnerGlow = dressed.burners.map((material) => material.emissiveIntensity);
-const lampGlow = street.lampGlow?.emissiveIntensity;
 
 function flicker(time) {
   const unsettled = Math.sin(time * 0.37) > 0.82;
@@ -620,9 +607,10 @@ function frame(now) {
   droplets.update(dt);
   backroom.film(renderer, dt, filmShop);
   const shopVisible = !washroom.sealed && !backroom.sealed;
-  assets.shop.visible = assets.street.visible = shopVisible;
+  assets.shop.visible = shopVisible;
+  if (street) street.model.visible = shopVisible;
   dressed.burners.forEach((material, i) => (material.emissiveIntensity = burnerGlow[i] * (1 + 0.025 * Math.sin(time * 7.3) * Math.sin(time * 3.1))));
-  if (street.lampGlow) street.lampGlow.emissiveIntensity = lampGlow * flicker(time);
+  if (street?.lampGlow) street.lampGlow.emissiveIntensity = street.lampBrightness * flicker(time);
   if (pastimes.tv.on) dressed.broadcast?.update(time);
   grade.uniforms.time.value = time;
   if (shopVisible) mirror.render(renderer, scene, camera, dressed.unmirrored);
@@ -634,9 +622,72 @@ function frame(now) {
   composer.render();
 }
 
-if (import.meta.env.DEV) window.shop = { renderer, scene, camera, player, bloom, frame, dressed, slicer, controls, washroom, backroom, fridges, extinguisher, clocks, fryer, kitchen, sink, drinks, bin, solids, tongs, salad, scraps, droplets, pastimes, physics, props, thrower, shadows, looseTools };
+if (import.meta.env.DEV) window.shop = { renderer, scene, camera, player, bloom, frame, dressed, slicer, controls, washroom, backroom, fridges, extinguisher, clocks, fryer, kitchen, sink, drinks, bin, solids, tongs, salad, scraps, droplets, pastimes, physics, props, thrower, shadows, looseTools, get street() { return street; }, assets };
 
 if (HANDHELD) renderer.domElement.addEventListener('webglcontextrestored', () => location.reload());
 renderer.setAnimationLoop(frame);
 renderer.domElement.classList.add('ready');
 splash.leave();
+
+const nextFrame = () => new Promise(requestAnimationFrame);
+const pause = (seconds) => new Promise((resolve) => setTimeout(resolve, seconds * 1000));
+
+/** Keeps trying through a bad connection. */
+async function persist(fetching) {
+  for (let wait = 1; ; wait = Math.min(wait * 2, 30)) {
+    try {
+      return await fetching();
+    } catch {
+      await pause(wait);
+    }
+  }
+}
+
+const readLight = (name) => persist(async () => lights.read(await binary.loadAsync(`${ASSETS}/light_${name}.exr`)));
+
+/** Opens up the street behind darkened panes, a few things per frame, and then lets the evening in. */
+async function bringStreet(dark) {
+  const [{ scene: model }, light] = await Promise.all([persist(() => models.loadAsync(`${ASSETS}/street.glb`)), readLight('street')]);
+  renderer.initTexture(light);
+  moveToCard(model);
+  const things = [];
+  model.traverse((node) => node.isMesh && things.push(node));
+  things.forEach((thing) => (thing.visible = false));
+  openStreet({ model, light: asGltfLightmap(light) });
+  reflections.serve(PROBE_STREET, street.surfaces);
+  while (things.length) {
+    await nextFrame();
+    things.splice(0, 4).forEach((thing) => (thing.visible = true));
+  }
+  for (let then = performance.now(); dark.material.opacity > 0;) {
+    const now = await nextFrame();
+    dark.material.opacity = Math.max(0, dark.material.opacity - Math.max(0, now - then) / 1400);
+    then = Math.max(then, now);
+  }
+  scene.remove(dark);
+  dark.geometry.dispose();
+  dark.material.dispose();
+}
+
+async function bringSideLights() {
+  for (const [i, name] of SIDE_LIGHTS.entries()) {
+    const light = await readLight(name);
+    become(assets.sideLights[i], light);
+    renderer.initTexture(assets.sideLights[i]);
+    await nextFrame();
+  }
+}
+
+function packUp() {
+  packer?.finish();
+  lights.finish();
+  draco.dispose();
+}
+
+if (HANDHELD) {
+  if (packer) packer.unhurried = true;
+  await bringStreet(dark);
+  await bringSideLights();
+  for (const _ of reflections.again([...shiny, washroomMirror], [assets.shop, assets.washroom, assets.backroom, street.model])) await nextFrame();
+}
+packUp();
