@@ -9,8 +9,9 @@ SIZES = {"light_shell": 1536, "light_fix": 2048, "light_street": 2048, "light_wc
 
 scene = bpy.context.scene
 settings = scene.render.image_settings
-settings.file_format, settings.color_depth, settings.exr_codec = "OPEN_EXR", "16", "ZIP"
+settings.file_format, settings.color_depth, settings.exr_codec = "OPEN_EXR", "16", "DWAA"
 settings.color_mode = "RGB"
+settings.quality = 97
 for name, size in SIZES.items():
     image = bpy.data.images.load(str(ASSETS / f"{name}.exr"))
     image.scale(size, size)
