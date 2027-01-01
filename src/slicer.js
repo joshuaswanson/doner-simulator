@@ -19,7 +19,6 @@ const OUTLINE = [
   ...Array.from({ length: 17 }, (_, i) => (i / 16) * Math.PI).map((turn) => new THREE.Vector3(Math.cos(turn) * 0.057, -Math.sin(turn) * 0.057, 0.001)),
   ...[-0.08, -0.12, -0.16, -0.20, -0.24].flatMap((y) => [-0.02, 0.02].map((x) => new THREE.Vector3(x, y, 0.028))),
 ];
-const STROKE = { memory: 0.10, least: 0.0015 };
 const BLADE_TURNS_PER_SECOND = 11;
 const STRIPS = { most: 3, apart: 0.28, starved: 0.2, shortest: 0.055, longest: 0.080, clearOfNeck: [0.016, 0.027, 0.038] };
 
@@ -66,7 +65,6 @@ export class Slicer {
     this.aim = new THREE.Vector2();
     this.caster = new THREE.Raycaster();
     this.volume = 0;
-    this.stroke = 0;
     this.spin = 0;
     this.allowance = 0;
     this.strips = [];
@@ -140,7 +138,6 @@ export class Slicer {
     this.spin = THREE.MathUtils.lerp(this.spin, this.pressing ? 1 : 0, 1 - Math.exp(-6 * dt));
     this.disc.rotation.z += this.spin * BLADE_TURNS_PER_SECOND * Math.PI * 2 * dt;
     const contact = this.pressing ? this.meatOn(this.castFrom(this.aim)) : null;
-    const stroking = this.follow(contact, dt);
     let cutting = 0;
     let laid = false;
     if (contact) {
@@ -164,8 +161,7 @@ export class Slicer {
       const { normal } = this.contactFrame;
       normal.set(0, 0, 1).applyQuaternion(this.tool.quaternion);
       this.tool.position.addScaledVector(normal, this.sunkBy(contact.surface, this.tool));
-      if (stroking) cutting = this.cut(contact, dt, time);
-      else this.growStrips({ surface: contact.surface, outward: this.contactFrame.outward, removed: 0 }, dt, time);
+      cutting = this.cut(contact, dt, time);
     }
     if (!contact) this.breakOff(() => true);
     this.ambience.motor(this.pressing, cutting);
@@ -177,23 +173,6 @@ export class Slicer {
       material.emissive.set(0xffc27a);
       material.emissiveIntensity = inTool === !this.held ? this.glow * 0.16 : 0;
     }
-  }
-
-  /** Whether the hand is drawing the blade along the meat; the turning of the spit does not count. */
-  follow(contact, dt) {
-    if (!contact) {
-      this.lastRay = null;
-      this.stroke = 0;
-      return false;
-    }
-    const { origin, direction } = this.caster.ray;
-    if (this.lastRay) {
-      const moved = new THREE.Vector3().subVectors(direction, this.lastRay.direction).multiplyScalar(contact.distance).add(origin).sub(this.lastRay.origin);
-      moved.addScaledVector(direction, -moved.dot(direction));
-      this.stroke = this.stroke * Math.exp(-dt / STROKE.memory) + moved.length();
-    }
-    this.lastRay = this.caster.ray.clone();
-    return this.stroke > STROKE.least;
   }
 
   carry(time) {
