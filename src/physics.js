@@ -9,8 +9,7 @@ const FIXED = 0x0001;
 const LOOSE = 0x0002;
 const EVERYTHING = 0xffff;
 const among = (group) => (EVERYTHING << 16) | group;
-const MOVED = 0.003;
-const TURNED = 0.02;
+const UNMOVED = { moved: 0.003, turned: 0.02 };
 const HEARD = { from: 0.55, full: 4.5, apart: 0.09 };
 const ARRIVED = 0.025;
 const LONGEST_REACH_SECONDS = 0.6;
@@ -20,6 +19,7 @@ const LEVEL_BAND = 0.003;
 const TREMBLE = 0.002;
 const TREMBLING_SECONDS = 0.8;
 const INSTANT = 1e-7;
+const STRIKING = 0.25;
 const WATER = { density: 1000, drag: 14, most: 1.9, rises: 0.3, drifts: 0.8 };
 const SWIRLED = 0.03;
 const HEAVY = 1.5;
@@ -232,13 +232,21 @@ export class Physics {
   }
 
   /** Wakes whatever leans on a body or lies on it. */
-  rouse(body) {
-    const box = this.boxOf(body).expandByScalar(0.015);
+  rouse(body, near = 0.015) {
+    const box = this.boxOf(body).expandByScalar(near);
     this.world.collidersWithAabbIntersectingAabb(box.getCenter(new THREE.Vector3()), box.getSize(new THREE.Vector3()).multiplyScalar(0.5), (collider) => {
       const rigid = collider.parent();
-      if (rigid?.isDynamic() && rigid.handle !== body.rigid.handle) rigid.wakeUp();
+      if (rigid?.isDynamic() && rigid.isSleeping() && rigid.handle !== body.rigid.handle) rigid.wakeUp();
       return true;
     });
+  }
+
+  /** Rapier lets a sleeping body give way under a blow before its own contacts hold again, so whatever is about to be hit is woken first. */
+  forewarn(dt) {
+    for (const body of this.awake) {
+      const speed = body.speed.length();
+      if (speed > STRIKING) this.rouse(body, 0.01 + speed * dt * 2);
+    }
   }
 
   boxOf({ kind, thing }) {
@@ -370,18 +378,45 @@ export class Physics {
     this.placed = [];
   }
 
-  /** Puts to sleep what only trembles on the spot. */
+  /** Notices what only trembles on the spot. */
   still(body, dt) {
-    const { thing, rigid } = body;
+    const { thing } = body;
     const here = body.resting;
     if (!here || body.pool || here.position.distanceTo(thing.position) > TREMBLE || here.quaternion.angleTo(thing.quaternion) > TREMBLE * 10) {
       body.resting = { position: thing.position.clone(), quaternion: thing.quaternion.clone(), seconds: 0 };
       return;
     }
     here.seconds += dt;
-    if (here.seconds < TREMBLING_SECONDS) return;
-    body.resting = null;
-    rigid.sleep();
+  }
+
+  /** Every awake body that touches this one, directly or through others. */
+  touching(body) {
+    const found = new Set([body]);
+    for (const each of found) {
+      for (const collider of each.colliders) {
+        this.world.contactPairsWith(collider, (other) => {
+          const beside = this.byHandle.get(other.parent()?.handle);
+          if (beside && !beside.rigid.isSleeping()) found.add(beside);
+        });
+      }
+    }
+    return found;
+  }
+
+  /** Puts tremblers to sleep, but only together with all they touch: Rapier lets a body fall through its support when it sleeps while its neighbours are awake. */
+  lull(active) {
+    const calm = ({ resting }) => resting?.seconds >= TREMBLING_SECONDS;
+    const seen = new Set();
+    for (const body of active) {
+      if (seen.has(body) || !calm(body) || this.of.get(body.thing) !== body || body.rigid.isSleeping()) continue;
+      const cluster = [...this.touching(body)];
+      cluster.forEach((each) => seen.add(each));
+      if (!cluster.every(calm)) continue;
+      for (const each of cluster) {
+        each.resting = null;
+        each.rigid.sleep();
+      }
+    }
   }
 
   swing() {
@@ -460,7 +495,8 @@ export class Physics {
     this.at.set(x, y, z);
     this.turn.set(turn.x, turn.y, turn.z, turn.w);
     if (!body.shifted) {
-      if (this.at.distanceTo(body.from) < MOVED && this.turn.angleTo(body.facing) < TURNED) return;
+      const { settles = UNMOVED } = kind;
+      if (this.at.distanceTo(body.from) < settles.moved && this.turn.angleTo(body.facing) < settles.turned) return;
       body.shifted = true;
     }
     this.keepOutside(body);
@@ -498,6 +534,7 @@ export class Physics {
     this.stale--;
     if (this.awake.size) this.measureSpits();
     this.owed = Math.min(this.owed + dt, MOST_STEPS * STEP);
+    this.forewarn(dt);
     const active = new Set();
     for (; this.owed >= STEP; this.owed -= STEP) this.world.step();
     this.world.forEachActiveRigidBody((rigid) => this.byHandle.has(rigid.handle) && active.add(this.byHandle.get(rigid.handle)));
@@ -507,6 +544,7 @@ export class Physics {
       this.float(body, dt);
       this.still(body, dt);
     }
+    this.lull(active);
     this.awake = new Set([...active].filter((body) => this.of.get(body.thing) === body));
   }
 }

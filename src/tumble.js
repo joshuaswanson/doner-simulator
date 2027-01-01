@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { LOAF } from './bread.js';
 
 const EDGE = 0.016;
+const SETTLES = { moved: 0.010, turned: 0.08 };
 const GOLDEN_IN_OIL_SECONDS = 14;
 const MOST_TOAST = 2.4;
 const UP = new THREE.Vector3(0, 1, 0);
@@ -12,7 +13,7 @@ export class Tumble {
     Object.assign(this, { physics, knocked });
     this.loaves = [];
     this.kind = {
-      cylinder: { radius: LOAF.radius, height: LOAF.spacing - 0.0005, rounded: EDGE }, mass: 0.16, sound: 'pat', friction: 0.7, bounce: 0.12, shade: 1,
+      cylinder: { radius: LOAF.radius, height: LOAF.spacing - 0.0005, rounded: EDGE }, mass: 0.16, sound: 'pat', friction: 0.7, bounce: 0.12, shade: 1, settles: SETTLES,
       bounds: new THREE.Box3(new THREE.Vector3(-LOAF.radius, 0, -LOAF.radius), new THREE.Vector3(LOAF.radius, LOAF.height, LOAF.radius)),
       radius: LOAF.radius, across: LOAF.radius, height: LOAF.height,
       moved: (loaf) => this.adrift(loaf),
