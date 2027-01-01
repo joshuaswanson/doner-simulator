@@ -18,6 +18,8 @@ const COLUMNS = [
 ];
 const SPARE = 20;
 const LET_GO = { surface: 0.045, water: 0.10, floor: 0.32, side: LOAF.radius + 0.02 };
+const DRAGGED = { speed: [0.25, 0.6], astray: 1.6 };
+const ORIGIN = new THREE.Vector2();
 const FLOOR = 0.3;
 const TOSS_REACH = 2.5;
 const BOARD = new THREE.Vector3(0.42, 0.9355, -3.70);
@@ -139,11 +141,22 @@ export class Kitchen {
     return loaf;
   }
 
-  columnTarget(column) {
+  /** Pulls a loaf out of a pile; those that lay on it are dragged along a little and fall. */
+  pullFrom(column, loaf) {
+    const above = column.loaves.splice(column.loaves.indexOf(loaf)).slice(1);
+    this.arrange(column);
+    this.hold(loaf, !above.length);
+    const towards = new THREE.Vector2(this.camera.position.x - column.x, this.camera.position.z - column.z).normalize();
+    for (const each of above) this.tumble.drag(each, towards.clone().rotateAround(ORIGIN, (Math.random() - 0.5) * DRAGGED.astray), THREE.MathUtils.lerp(...DRAGGED.speed, Math.random()));
+  }
+
+  columnTarget(column, ray) {
     if (!this.hand && !this.handTaken() && column.loaves.length) {
-      return { loaf: column.loaves.at(-1), act: () => { this.hold(column.loaves.pop(), true); this.arrange(column); } };
+      const loaf = (this.physics.ready && this.loafOn(ray, column.loaves)?.loaf) || column.loaves.at(-1);
+      return { loaf, act: () => this.pullFrom(column, loaf) };
     }
-    if (this.hand?.raw && column.loaves.length < 6) {
+    const top = { x: column.x, y: column.y + column.loaves.length * LOAF.spacing, z: column.z };
+    if (this.hand?.raw && column.loaves.length < 6 && this.roomFor(top)) {
       return { loaf: column.loaves.at(-1), puts: true, act: () => {
         const loaf = this.letGo();
         column.loaves.push(loaf);
@@ -255,7 +268,7 @@ export class Kitchen {
   /** The nearest bread-related thing along the ray, with its distance and what pressing it does. */
   under(ray) {
     const candidates = [
-      ...this.columns.map((column) => [column.box, () => this.columnTarget(column)]),
+      ...this.columns.map((column) => [column.box, () => this.columnTarget(column, ray)]),
       [this.boxes.board, () => this.boardTarget()],
       [this.boxes.oven, () => this.ovenTarget(ray)],
       [this.oven.doorBox, () => this.ovenTarget(ray)],

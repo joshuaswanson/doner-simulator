@@ -50,6 +50,13 @@ export class Tumble {
     if (!this.physics.of.has(loaf)) this.physics.add(loaf, this.kind);
   }
 
+  /** Sets a loaf that has lost its hold sliding. */
+  drag(loaf, { x, y }, speed) {
+    this.place(loaf);
+    this.adrift(loaf);
+    this.physics.nudge(this.physics.of.get(loaf), x * speed, y * speed);
+  }
+
   /** Carries the loaf to a point and lets go of it there. */
   drop(loaf, point, spin) {
     loaf.goal.position.copy(point);
