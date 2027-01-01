@@ -87,8 +87,7 @@ function flakeGeometry(seed) {
   return geometry;
 }
 
-const meatPattern = /* glsl */ `
-  ${doneness}
+export const surfacePattern = /* glsl */ `
   varying float vCooked; varying float vCrust; varying vec4 vGlow; varying float vTone; varying vec2 vSpot;
   float hashed( vec2 p ) { vec3 q = fract( p.xyx * 0.1031 ); q += dot( q, q.yzx + 33.33 ); return fract( ( q.x + q.y ) * q.z ); }
   float grainy( vec2 p ) {
@@ -97,7 +96,6 @@ const meatPattern = /* glsl */ `
     return mix( mix( hashed( i ), hashed( i + vec2( 1, 0 ) ), f.x ), mix( hashed( i + vec2( 0, 1 ) ), hashed( i + 1.0 ), f.x ), f.y );
   }
   float cloudy( vec2 p ) { return 0.55 * grainy( p ) + 0.30 * grainy( p * 2.3 + 7.0 ) + 0.15 * grainy( p * 5.1 + 19.0 ); }
-  uniform sampler2D crustFace, crustRelief, cutFace, cutRelief;
   vec3 bumped( vec3 surface, vec3 facing, vec2 at, vec2 bumps ) {
     vec3 q0 = dFdx( surface ), q1 = dFdy( surface );
     vec2 st0 = dFdx( at ), st1 = dFdy( at );
@@ -107,19 +105,30 @@ const meatPattern = /* glsl */ `
     return normalize( ( T * bumps.x + B * bumps.y ) * ( det == 0.0 ? 0.0 : inversesqrt( det ) ) + facing );
   }`;
 
+const meatPattern = /* glsl */ `
+  ${doneness}
+  ${surfacePattern}
+  uniform sampler2D crustFace, crustRelief, cutFace, cutRelief;`;
+
+/** Places an instanced piece: bent by its flex, and drawn in front while carried. `unit` is the length its shape was made at. */
+export function bendInstances(shader, unit) {
+  Object.assign(shader.uniforms, inHandUniforms);
+  shader.vertexShader = shader.vertexShader
+    .replace('#include <common>', `#include <common>\n${inHandHead}\n${bendGlsl}\nattribute vec3 flex; attribute float carried; attribute float crust; attribute vec2 spot; attribute vec4 glow; attribute float tone; attribute float cooked; varying float vCooked; varying float vCrust; varying vec4 vGlow; varying float vTone; varying vec2 vSpot;`)
+    .replace('#include <beginnormal_vertex>', /* glsl */ `#include <beginnormal_vertex>
+      vec3 sized = max( vec3( length( instanceMatrix[ 0 ].xyz ), length( instanceMatrix[ 1 ].xyz ), length( instanceMatrix[ 2 ].xyz ) ), 1e-4 );
+      vec3 bent = position * sized;
+      bend( bent, objectNormal, ${unit} * sized.x, flex );`)
+    .replace('#include <begin_vertex>', 'vec3 transformed = bent / sized;')
+    .replace('#include <project_vertex>', `#include <project_vertex>${inHandDepth('carried')}\nvCrust = crust; vGlow = glow; vTone = tone; vCooked = cooked; vSpot = spot;`);
+}
+
 function flakeMaterial({ crust, crustRelief, face, relief }) {
   const skins = { crustFace: { value: crust }, crustRelief: { value: crustRelief }, cutFace: { value: face }, cutRelief: { value: relief } };
   const material = new THREE.MeshStandardMaterial({ roughness: 0.5, envMapIntensity: 0 });
   material.onBeforeCompile = (shader) => {
-    Object.assign(shader.uniforms, inHandUniforms, skins);
-    shader.vertexShader = shader.vertexShader
-      .replace('#include <common>', `#include <common>\n${inHandHead}\n${bendGlsl}\nattribute vec3 flex; attribute float carried; attribute float crust; attribute vec2 spot; attribute vec4 glow; attribute float tone; attribute float cooked; varying float vCooked; varying float vCrust; varying vec4 vGlow; varying float vTone; varying vec2 vSpot;`)
-      .replace('#include <beginnormal_vertex>', /* glsl */ `#include <beginnormal_vertex>
-        vec3 sized = max( vec3( length( instanceMatrix[ 0 ].xyz ), length( instanceMatrix[ 1 ].xyz ), length( instanceMatrix[ 2 ].xyz ) ), 1e-4 );
-        vec3 bent = position * sized;
-        bend( bent, objectNormal, ${PIECE_LENGTH} * sized.x, flex );`)
-      .replace('#include <begin_vertex>', 'vec3 transformed = bent / sized;')
-      .replace('#include <project_vertex>', `#include <project_vertex>${inHandDepth('carried')}\nvCrust = crust; vGlow = glow; vTone = tone; vCooked = cooked; vSpot = spot;`);
+    Object.assign(shader.uniforms, skins);
+    bendInstances(shader, PIECE_LENGTH);
     shader.fragmentShader = shader.fragmentShader
       .replace('#include <common>', `#include <common>\n${meatPattern}`)
       .replace('#include <map_fragment>', /* glsl */ `
@@ -154,27 +163,26 @@ function flakeMaterial({ crust, crustRelief, face, relief }) {
 
 /** Strips of cut meat: they tumble off the blade, bounce off the cone and settle on a growing heap. */
 export class Flakes {
-  constructor(scene, skins) {
+  constructor(scene, skins, others = []) {
     const material = flakeMaterial(skins);
     material.side = THREE.DoubleSide;
-    this.shapes = Array.from({ length: SHAPES }, (_, i) => {
-      const mesh = new THREE.InstancedMesh(flakeGeometry(i + 1), material, PER_SHAPE);
+    const strips = Array.from({ length: SHAPES }, (_, i) => ({ geometry: flakeGeometry(i + 1), material, room: PER_SHAPE, unit: PIECE_LENGTH, half: 0.0072, limp: 1, bulk: 1, near: 0.014, meat: true }));
+    let first = 0;
+    this.shapes = [...strips, ...others].map(({ geometry, material, room, ...traits }) => {
+      const mesh = new THREE.InstancedMesh(geometry, material, room);
       mesh.frustumCulled = false;
       mesh.count = 0;
-      mesh.geometry.setAttribute('glow', new THREE.InstancedBufferAttribute(new Float32Array(PER_SHAPE * 4), 4));
-      mesh.geometry.setAttribute('flex', new THREE.InstancedBufferAttribute(new Float32Array(PER_SHAPE * 3), 3));
-      mesh.geometry.setAttribute('carried', new THREE.InstancedBufferAttribute(new Float32Array(PER_SHAPE), 1));
-      mesh.geometry.setAttribute('cooked', new THREE.InstancedBufferAttribute(new Float32Array(PER_SHAPE), 1));
-      mesh.geometry.setAttribute('tone', new THREE.InstancedBufferAttribute(new Float32Array(PER_SHAPE), 1));
+      for (const [name, size] of Object.entries({ glow: 4, flex: 3, carried: 1, cooked: 1, tone: 1 })) geometry.setAttribute(name, new THREE.InstancedBufferAttribute(new Float32Array(room * size), size));
       scene.add(mesh);
-      return { mesh, next: 0, pieces: [] };
+      first += room;
+      return { mesh, room, first: first - room, next: 0, pieces: [], ...traits };
     });
     const plane = new THREE.PlaneGeometry(2, 2).rotateX(-Math.PI / 2);
-    this.strength = new THREE.InstancedBufferAttribute(new Float32Array(PER_SHAPE * SHAPES), 1);
+    this.strength = new THREE.InstancedBufferAttribute(new Float32Array(first), 1);
     plane.setAttribute('strength', this.strength);
-    this.shadows = new THREE.InstancedMesh(plane, new THREE.ShaderMaterial({ ...shadowShader, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 }), PER_SHAPE * SHAPES);
+    this.shadows = new THREE.InstancedMesh(plane, new THREE.ShaderMaterial({ ...shadowShader, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 }), first);
     this.shadows.frustumCulled = false;
-    for (let i = 0; i < PER_SHAPE * SHAPES; i++) this.shadows.setMatrixAt(i, new THREE.Matrix4().makeScale(0, 0, 0));
+    for (let i = 0; i < first; i++) this.shadows.setMatrixAt(i, new THREE.Matrix4().makeScale(0, 0, 0));
     scene.add(this.shadows);
     this.overlap = new Overlap();
     this.reshade = false;
@@ -211,40 +219,29 @@ export class Flakes {
   }
 
   add(surface, point, outward, { size, length, cooked }) {
-    const shape = this.shapes[this.turn++ % SHAPES];
-    const index = shape.next;
-    shape.next = (shape.next + 1) % PER_SHAPE;
-    shape.mesh.count = Math.max(shape.mesh.count, index + 1);
     const light = surface.lightAt(Math.atan2(-outward.z, outward.x), (point.y - surface.axis.y) / surface.height);
+    return this.claim(this.shapes[this.turn++ % SHAPES], { surface, size, length, light, position: point.clone(), curl: TUCKED, resting: false }, cooked);
+  }
+
+  /** A new piece of this shape, in place of the oldest when there are too many. */
+  claim(shape, traits, cooked = 0) {
+    const index = shape.next;
+    shape.next = (shape.next + 1) % shape.room;
+    shape.mesh.count = Math.max(shape.mesh.count, index + 1);
     const replaced = shape.pieces[index];
     if (replaced?.landedAt !== undefined) this.pile(replaced, -1);
     if (replaced) {
       replaced.gone = true;
       this.lift(replaced);
     }
-    const piece = {
-      shape,
-      surface,
-      index,
-      size,
-      length,
-      position: point.clone(),
-      velocity: new THREE.Vector3(),
-      quaternion: new THREE.Quaternion(),
-      flex: new THREE.Vector3(),
-      spin: new THREE.Vector3(),
-      light,
-      hanging: false,
-      slide: null,
-      curl: TUCKED,
-      resting: false,
-    };
+    const piece = { shape, index, velocity: new THREE.Vector3(), quaternion: new THREE.Quaternion(), flex: new THREE.Vector3(), spin: new THREE.Vector3(), hanging: false, slide: null, ...traits };
     shape.pieces[index] = piece;
     this.flex(piece);
-    shape.mesh.geometry.getAttribute('tone').setX(index, Math.random());
-    shape.mesh.geometry.getAttribute('tone').needsUpdate = true;
-    shape.mesh.geometry.getAttribute('cooked').setX(index, cooked);
-    shape.mesh.geometry.getAttribute('cooked').needsUpdate = true;
+    for (const [name, value] of Object.entries({ tone: Math.random(), cooked })) {
+      const attribute = shape.mesh.geometry.getAttribute(name);
+      attribute.setX(index, value);
+      attribute.needsUpdate = true;
+    }
     this.paint(shape, piece, 1);
     this.show(piece, false);
     return piece;
@@ -252,7 +249,7 @@ export class Flakes {
 
   /** Lays a piece's shadow on the surface it comes to rest on. */
   cast(piece, position, quaternion, ground, normal = UP) {
-    const i = this.shapes.indexOf(piece.shape) * PER_SHAPE + piece.index;
+    const i = piece.shape.first + piece.index;
     const along = new THREE.Vector3(1, 0, 0).applyQuaternion(quaternion).projectOnPlane(normal);
     const lying = along.length();
     if (lying < 0.05) along.set(1, 0, 0).projectOnPlane(normal);
@@ -261,7 +258,7 @@ export class Flakes {
     const height = Math.max(0, position.y - ground);
     const at = position.clone().setY(ground).addScaledVector(normal, 0.0010);
     const spread = 0.010 + height * 0.35;
-    this.scale.set(piece.length * 0.5 * lying + spread, 1, 0.0072 * piece.size + spread);
+    this.scale.set(piece.length * 0.5 * lying + spread, 1, piece.shape.half * piece.size + spread);
     this.shadows.setMatrixAt(i, this.matrix.compose(at, turn, this.scale));
     this.shadows.instanceMatrix.needsUpdate = true;
     this.overlap.set(i, at, Math.sqrt(this.scale.x * this.scale.z), 0.50 * Math.exp(-height * 34));
@@ -269,7 +266,7 @@ export class Flakes {
   }
 
   lift(piece) {
-    const i = this.shapes.indexOf(piece.shape) * PER_SHAPE + piece.index;
+    const i = piece.shape.first + piece.index;
     this.overlap.remove(i);
     this.strength.setX(i, 0);
     this.reshade = true;
@@ -318,7 +315,7 @@ export class Flakes {
       away.subVectors(piece.position, origin);
       const distance = away.dot(direction);
       if (distance < 0 || distance > (nearest?.distance ?? reach)) continue;
-      if (away.lengthSq() - distance * distance < 0.014 ** 2) nearest = { piece, distance };
+      if (away.lengthSq() - distance * distance < piece.shape.near ** 2) nearest = { piece, distance };
     }
     return nearest;
   }
@@ -346,7 +343,7 @@ export class Flakes {
   place(piece, position, quaternion, size = 1, pressed = 1) {
     piece.position.copy(position);
     piece.quaternion.copy(quaternion);
-    this.scale.set(piece.length / PIECE_LENGTH, piece.size * pressed, piece.size).multiplyScalar(size);
+    this.scale.set(piece.length / piece.shape.unit, piece.size * pressed, piece.size).multiplyScalar(size);
     piece.shape.mesh.setMatrixAt(piece.index, this.matrix.compose(position, quaternion, this.scale));
     piece.shape.mesh.instanceMatrix.needsUpdate = true;
   }
@@ -406,7 +403,7 @@ export class Flakes {
         for (let i = 0; i < steps && !piece.settling && !piece.hanging; i++) this.fall(piece, dt / steps);
         if (piece.settling) this.settle(shape, piece, dt);
         if (!piece.hanging && !piece.slide) piece.curl = Math.min(1, piece.curl + dt * 5);
-        this.scale.set(piece.length / PIECE_LENGTH, piece.size * piece.curl, piece.size);
+        this.scale.set(piece.length / piece.shape.unit, piece.size * piece.curl, piece.size);
         shape.mesh.setMatrixAt(piece.index, this.matrix.compose(piece.position, piece.quaternion, this.scale));
       }
       if (moved) shape.mesh.instanceMatrix.needsUpdate = true;

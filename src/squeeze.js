@@ -37,7 +37,7 @@ export class Squeeze {
   step(dt, spread) {
     this.centreUp(dt);
     for (const strip of this.strips) {
-      strip.flat = THREE.MathUtils.damp(strip.flat, FLATTENED, GATHER_RATE, dt);
+      strip.flat = THREE.MathUtils.damp(strip.flat, THREE.MathUtils.lerp(1, FLATTENED, strip.limp), GATHER_RATE, dt);
       this.gather(strip, dt);
       this.sag(strip, dt);
       strip.moved = true;
@@ -74,8 +74,8 @@ export class Squeeze {
   }
 
   /** Springs back a little, with the ends hanging from where the strip is held. */
-  sag({ flex, facing }, dt) {
-    const hang = DROOP * thin.set(0, 1, 0).applyQuaternion(facing).dot(DOWN);
+  sag({ flex, facing, limp }, dt) {
+    const hang = limp * DROOP * thin.set(0, 1, 0).applyQuaternion(facing).dot(DOWN);
     const ease = 1 - Math.exp(-SPRING_RATE * dt);
     flex.x += (hang - flex.x) * ease;
     flex.y -= flex.y * ease;
@@ -146,11 +146,11 @@ export class Squeeze {
 
   /** Shifts one point of the strip by `by`, partly by sliding, partly by turning and partly by bending; `t` and `z` say where on the flat strip it is. */
   push(strip, point, by, t, z) {
-    const { at, facing, flex, length } = strip;
+    const { at, facing, flex, length, limp } = strip;
     const distance = by.length();
     lever.subVectors(point, at);
     torque.crossVectors(lever, by).divideScalar(distance);
-    const through = thin.set(0, 1, 0).applyQuaternion(facing).dot(by) / distance;
+    const through = limp * thin.set(0, 1, 0).applyQuaternion(facing).dot(by) / distance;
     const curl = through * (t * t - 1 / 12);
     const ess = through * (t * t * t - 0.15 * t);
     const twisted = through * z * t;

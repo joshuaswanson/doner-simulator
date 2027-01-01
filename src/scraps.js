@@ -13,6 +13,7 @@ const HIGHEST = 0.05;
 export const CLUMP = 72;
 const PORTION = 36;
 const MOST_IN_BREAD = PORTION * 4;
+const MOST_OF_BOTH = 4.8;
 const ON_BREAD = 0.0035;
 const SLIDE = { start: 0.05, least: 0.9, friction: 0.22, off: 1.15 };
 const UP = new THREE.Vector3(0, 1, 0);
@@ -25,10 +26,13 @@ const flatOn = (normal, loose) => {
   return new THREE.Quaternion().setFromUnitVectors(UP, tilted).multiply(anyTurn());
 };
 
-/** Cut meat that has left the pan: on the floor, afloat, in the sink or tucked into bread. */
+/** How much room pieces take, in strips of meat. */
+export const bulkOf = (pieces) => pieces.reduce((sum, { shape }) => sum + shape.bulk, 0);
+
+/** Cut meat and salad that has left the pan: on the floor, afloat, in the sink or tucked into bread. */
 export class Scraps {
-  constructor({ flakes, surfaces, solids, physics, kitchen, sink, pools, ambience }) {
-    Object.assign(this, { flakes, surfaces, solids, physics, kitchen, sink, pools, ambience });
+  constructor({ flakes, salad, surfaces, solids, physics, kitchen, sink, pools, ambience }) {
+    Object.assign(this, { flakes, salad, surfaces, solids, physics, kitchen, sink, pools, ambience });
     this.flying = [];
     this.onThings = [];
     this.falling = [];
@@ -53,11 +57,21 @@ export class Scraps {
   }
 
   countFillings() {
-    for (const loaf of this.kitchen.batch.loaves) loaf.filled = this.inBread.filter((each) => each.loaf === loaf).length / PORTION;
+    for (const loaf of this.kitchen.batch.loaves) loaf.filled = Math.min(MOST_OF_BOTH, bulkOf(this.fillingsOf(loaf)) / PORTION);
   }
 
-  hasRoom(loaf) {
-    return loaf.slit >= 1 && loaf.filled * PORTION + CLUMP / 2 < MOST_IN_BREAD;
+  fillingsOf(loaf) {
+    return this.inBread.filter((each) => each.loaf === loaf).map(({ piece }) => piece);
+  }
+
+  /** Meat and salad each have their own share of a loaf. */
+  hasRoom(loaf, pieces) {
+    if (loaf.slit < 1) return false;
+    const inside = this.fillingsOf(loaf);
+    return [true, false].every((meat) => {
+      const alike = ({ shape }) => Boolean(shape.meat) === meat;
+      return !pieces.some(alike) || bulkOf(inside.filter(alike)) + CLUMP / 2 < MOST_IN_BREAD;
+    });
   }
 
   /** Throws pieces: they fly apart a little and fall from wherever they hit something. */
@@ -159,6 +173,7 @@ export class Scraps {
 
   under(x, y, z) {
     const fixed = this.solids.under(x, y, z, FARTHEST_FALL);
+    if (fixed) fixed.point.y -= this.salad.takenAt(fixed.point);
     const loose = this.physics.hit(new THREE.Ray(new THREE.Vector3(x, y, z), new THREE.Vector3(0, -1, 0)), fixed?.distance ?? FARTHEST_FALL);
     return loose?.distance > 0 && !this.kitchen.batch.loaves.includes(loose.thing) ? loose : fixed;
   }
@@ -231,17 +246,20 @@ export class Scraps {
 
   /** Tucks pieces between the halves of a sliced loaf. */
   stuff(pieces, loaf) {
-    const before = Math.round(loaf.filled * PORTION);
+    const before = this.fillingsOf(loaf).length;
     const inverse = loaf.quaternion.clone().invert();
     pieces.filter(({ gone }) => !gone).forEach((piece, i) => {
       const share = (before + i) / MOST_IN_BREAD;
-      const depth = LOAF.hinge + 0.010 + 0.058 * Math.sqrt(Math.random());
+      const { meat, half, flat } = piece.shape;
+      const inset = flat ? half * 0.75 : 0;
+      const depth = LOAF.hinge + 0.010 + inset * 0.6 + (0.058 - inset) * Math.sqrt(Math.random());
       const width = Math.sqrt(Math.max(0.0004, 0.098 ** 2 - depth ** 2)) * 0.88;
-      const spot = new THREE.Vector3(depth, 0.10 + ((share * 3.1) % 0.86), (Math.random() * 2 - 1) * width);
+      const height = meat ? 0.10 + ((share * 3.1) % 0.86) : 0.42 + Math.random() * 0.52;
+      const spot = new THREE.Vector3(depth, height, (Math.random() * 2 - 1) * width);
       Object.assign(piece, { held: false, resting: true });
       this.flakes.slacken(piece);
       this.flakes.show(piece, false);
-      this.inBread.push({ piece, loaf, spot, turn: flatOn(UP, 0.5), blend: -i * 0.015, start: piece.position.clone().sub(loaf.position).applyQuaternion(inverse), startTurn: inverse.clone().multiply(piece.quaternion) });
+      this.inBread.push({ piece, loaf, spot, turn: flatOn(UP, flat ? 0.16 : 0.5), blend: -i * 0.015, start: piece.position.clone().sub(loaf.position).applyQuaternion(inverse), startTurn: inverse.clone().multiply(piece.quaternion) });
     });
     this.countFillings();
     this.ambience.splat(loaf.position, false);

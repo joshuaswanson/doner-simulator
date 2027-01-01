@@ -2,11 +2,10 @@ import * as THREE from 'three';
 import { LOAF } from './bread.js';
 import { carriedInFront, drawBack } from './inhand.js';
 import { lightAt } from './lightvolume.js';
-import { PIECE_LENGTH } from './flakes.js';
 import { bend } from './limp.js';
 import { Squeeze } from './squeeze.js';
 import { useBakedLight } from './materials.js';
-import { CLUMP } from './scraps.js';
+import { CLUMP, bulkOf } from './scraps.js';
 import { LENGTH, armGeometry, gripGeometry, hingeParts, profileAt, siliconeMaterial, steelMaterial } from './tongsmodel.js';
 
 const REACH = 1.9;
@@ -16,6 +15,8 @@ const CARRIED_FORWARD = new THREE.Vector3(-0.30, 0.10, -1);
 const SPREAD = { shut: 0.012, idle: 0.085, wide: 0.27 };
 const WAD = { thick: 0.0200, high: 0.033, long: 0.034 };
 const SCOOP = { at: LENGTH * 0.95, inside: 0.0100 };
+const WAD_MIDDLE = new THREE.Vector3(0, -0.005, -SCOOP.at);
+const WAD_REACH = new THREE.Vector3(0, WAD.high, WAD.long);
 const CLEAR = { side: 0.0015, edge: 0.0065, tip: 0.0065 };
 const RINGS = 140;
 const SQUEEZE_SECONDS = 0.7;
@@ -28,7 +29,7 @@ const ABOVE = { ground: 0.085, water: 0.17, bread: 0.012 };
 function cornersOf(piece) {
   const { geometry } = piece.shape.mesh;
   const corners = geometry.getAttribute('position');
-  const [long, wide] = [piece.length / PIECE_LENGTH, piece.size];
+  const [long, wide] = [piece.length / piece.shape.unit, piece.size];
   return geometry.userData.touching.map((i) => new THREE.Vector3(corners.getX(i) * long, corners.getY(i) * wide, corners.getZ(i) * wide));
 }
 
@@ -66,8 +67,8 @@ const RESTING = pointing(REST.forward);
 
 /** Kitchen tongs that pick clumps of cut meat out of the pan and put them down anywhere. */
 export class Tongs {
-  constructor({ scene, camera, slicer, scraps, solids, physics, ambience }) {
-    Object.assign(this, { camera, slicer, scraps, solids, physics, ambience });
+  constructor({ scene, camera, slicer, scraps, salad, solids, physics, ambience }) {
+    Object.assign(this, { camera, slicer, scraps, salad, solids, physics, ambience });
     const steel = steelMaterial();
     const fittings = new THREE.MeshStandardMaterial({ color: 0xb9b9b6, metalness: 1, roughness: 0.22, side: THREE.DoubleSide });
     const grip = siliconeMaterial();
@@ -141,7 +142,7 @@ export class Tongs {
   get filling() {
     const { scraps, task, held, clump } = this;
     const loaf = scraps.kitchen.hand;
-    if (!held || task || !clump.length || !loaf || !scraps.hasRoom(loaf)) return null;
+    if (!held || task || !clump.length || !loaf || !scraps.hasRoom(loaf, this.pieces)) return null;
     return { distance: 0, meat: true, loaf, act: () => this.reach({ loaf, inHand: true, point: loaf.position }) };
   }
 
@@ -155,13 +156,17 @@ export class Tongs {
 
   /** Flings the clump away; the tongs stay in the hand. */
   fling(velocity) {
-    this.scraps.fling(this.clump.map(({ piece }) => piece), velocity);
+    this.scraps.fling(this.pieces, velocity);
     this.clump = [];
     this.ambience.clink(this.body.position, 0.4);
   }
 
+  get pieces() {
+    return this.clump.map(({ piece }) => piece);
+  }
+
   letFall() {
-    this.scraps.release(this.clump.map(({ piece }) => piece));
+    this.scraps.release(this.pieces);
     this.clump = [];
   }
 
@@ -170,7 +175,14 @@ export class Tongs {
     const rest = this.caster.intersectObject(this.box)[0];
     if (rest && !this.loose?.lying && rest.distance < REACH && !this.clump.length) return { distance: rest.distance, tongs: true, puts: this.held, act: () => this.toggle() };
     if (!this.held || this.task || !this.solids.ready) return null;
-    return this.clump.length ? this.dropUnder(ray) : this.meatUnder(ray);
+    return this.clump.length ? this.dropUnder(ray) : this.meatUnder(ray) ?? this.saladUnder(ray);
+  }
+
+  saladUnder(ray) {
+    const found = this.salad.along(ray, this.solids);
+    if (!found || this.physics.hit(ray, found.distance)) return null;
+    const { distance, point, tray } = found;
+    return { distance, meat: true, act: () => this.reach({ point, grab: true, tray }) };
   }
 
   meatUnder(ray) {
@@ -189,7 +201,7 @@ export class Tongs {
     const { scraps } = this;
     const { kitchen } = scraps;
     const loaf = kitchen.onBoard;
-    if (loaf && scraps.hasRoom(loaf)) {
+    if (loaf && scraps.hasRoom(loaf, this.pieces)) {
       const box = this.caster.intersectObject(kitchen.loafBox(loaf.position.clone().setY(loaf.position.y + 0.03)))[0];
       if (box?.distance < REACH) {
         return { distance: box.distance, meat: true, loaf, over: true, act: () => this.reach({ loaf, point: loaf.position.clone().add(MOUTH.point) }) };
@@ -249,9 +261,9 @@ export class Tongs {
     if (!task.done) {
       if (!task.grab && this.spread < SPREAD.wide * 0.8) return;
       task.done = true;
-      if (task.grab) this.close(task.point);
+      if (task.grab) this.close(task);
       else if (task.loaf) {
-        this.scraps.stuff(this.clump.map(({ piece }) => piece), task.loaf);
+        this.scraps.stuff(this.pieces, task.loaf);
         this.clump = [];
       } else this.letFall();
       this.ambience.clink(task.point, 0.35);
@@ -260,10 +272,10 @@ export class Tongs {
     if (task.linger < 0) this.task = null;
   }
 
-  close(point) {
+  close({ point, tray }) {
     const inverse = this.body.quaternion.clone().invert();
     const placed = (piece) => ({
-      piece, length: piece.length, flex: piece.flex, corners: cornersOf(piece),
+      piece, length: piece.length, limp: piece.shape.limp, flex: piece.flex, corners: cornersOf(piece),
       at: piece.position.clone().sub(this.body.position).applyQuaternion(inverse), facing: inverse.clone().multiply(piece.quaternion),
     });
     const [cos, sin] = [Math.cos(this.spread), Math.sin(this.spread)];
@@ -276,10 +288,11 @@ export class Tongs {
         return !depthInArm(reached, 1, cos, sin) && !depthInArm(reached, -1, cos, sin);
       });
     };
-    this.clump = this.scraps.grab(point, betweenArms).map(placed);
-    const thick = WAD.thick * Math.cbrt(this.clump.length / CLUMP);
+    const taken = tray ? this.salad.serve(tray, point, this.body, WAD_MIDDLE, WAD_REACH) : this.scraps.grab(point, betweenArms);
+    this.clump = taken.map(placed);
+    const thick = WAD.thick * Math.cbrt(bulkOf(taken) / CLUMP);
     this.grip = Math.max(0.004, (thick - SCOOP.inside) / SCOOP.at);
-    this.squeeze = new Squeeze(this.clump, { depthInArm, nearest: NEAREST, centre: new THREE.Vector3(0, -0.005, -SCOOP.at), reach: new THREE.Vector3(0, WAD.high, WAD.long) });
+    this.squeeze = new Squeeze(this.clump, { depthInArm, nearest: NEAREST, centre: WAD_MIDDLE, reach: WAD_REACH });
     this.squeezing = SQUEEZE_SECONDS;
   }
 

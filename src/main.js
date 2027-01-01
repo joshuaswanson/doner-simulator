@@ -34,6 +34,7 @@ import { Player } from './player.js';
 import { dustable } from './powder.js';
 import { PROBE_BACKROOM, PROBE_CUSTOMER, PROBE_STAFF, PROBE_STREET, PROBE_WASHROOM, SPITS } from './room.js';
 import { isLoose, liftable, Props } from './props.js';
+import { Salad, saladShapes } from './salad.js';
 import { Scraps } from './scraps.js';
 import { Shadows } from './shadows.js';
 import { KitchenSink, openWorktop } from './sink.js';
@@ -496,13 +497,14 @@ const player = new Player(camera, assets.colliders, (running) => ambience.step(r
 
 const surfaces = dressed.spits.map(({ surface }) => surface);
 const spitMeat = dressed.spits[0].mesh.material;
+const { material: vegetables } = dressed.small.find(({ material }) => material.name === 'veg');
 const slicer = new Slicer({
   scene,
   camera,
   surfaces,
   ambience,
   model: assets.slicer,
-  flakes: new Flakes(scene, { ...assets.cutMeat, crust: spitMeat.map, crustRelief: spitMeat.normalMap }),
+  flakes: new Flakes(scene, { ...assets.cutMeat, crust: spitMeat.map, crustRelief: spitMeat.normalMap }, saladShapes(vegetables.map)),
   environment: probes.staffMap.value,
 });
 const solids = new Solids([assets.shop, assets.washroom, assets.backroom], dressed.spits);
@@ -528,8 +530,9 @@ const extinguisher = new Extinguisher({ scene, camera, renderer, view, model: as
 
 const fryer = new Fryer({ shop: assets.shop, smallProps: dressed.small, camera, ambience, steam: kitchen.steam, droplets });
 const pastimes = new Pastimes({ scene, shop: assets.shop, backroom: assets.backroom, solids, ambience });
-const scraps = new Scraps({ flakes: slicer.flakes, surfaces, solids, physics, kitchen, sink, ambience, pools: [...washroom.pools, ...fryer.pools] });
-const tongs = new Tongs({ scene, camera, slicer, scraps, solids, physics, ambience });
+const salad = new Salad({ scene, shop: assets.shop, flakes: slicer.flakes });
+const scraps = new Scraps({ flakes: slicer.flakes, salad, surfaces, solids, physics, kitchen, sink, ambience, pools: [...washroom.pools, ...fryer.pools] });
+const tongs = new Tongs({ scene, camera, slicer, scraps, salad, solids, physics, ambience });
 const smallProp = { get hand() { return props.small; }, handOver: () => props.handOver() };
 const bin = new Bin({ scene, ambience, physics, hands: [tongs, kitchen, drinks, smallProp] });
 tongs.bin = bin;
@@ -544,7 +547,7 @@ const looseTools = [
 ].map((each) => new LooseTool({ ...each, physics, solids, clear: () => !tongs.clump.length && !(props.hand?.kind.radius > 0.17) }));
 const thrower = new Thrower({ camera, solids, physics, kitchen, drinks, props, tongs, tools, ambience });
 const shadows = new Shadows(scene, physics);
-dressed.unmirrored.push(shadows.mesh, kitchen.batch.mesh, kitchen.batch.shadows, kitchen.steam.mesh, kitchen.knife.crumbs, extinguisher.cloud, sink.basin, droplets.mesh, slicer.flakes.shadows);
+dressed.unmirrored.push(shadows.mesh, kitchen.batch.mesh, kitchen.batch.shadows, kitchen.steam.mesh, kitchen.knife.crumbs, extinguisher.cloud, sink.basin, droplets.mesh, slicer.flakes.shadows, ...salad.meshes);
 const controls = new Controls({
   places: [washroom, backroom, fridges, sink, drinks, bin, fryer, pastimes, props, thrower, ...looseTools],
   thrower,
@@ -631,7 +634,7 @@ function frame(now) {
   composer.render();
 }
 
-if (import.meta.env.DEV) window.shop = { renderer, scene, camera, player, bloom, frame, dressed, slicer, controls, washroom, backroom, fridges, extinguisher, clocks, fryer, kitchen, sink, drinks, bin, solids, tongs, scraps, droplets, pastimes, physics, props, thrower, shadows, looseTools };
+if (import.meta.env.DEV) window.shop = { renderer, scene, camera, player, bloom, frame, dressed, slicer, controls, washroom, backroom, fridges, extinguisher, clocks, fryer, kitchen, sink, drinks, bin, solids, tongs, salad, scraps, droplets, pastimes, physics, props, thrower, shadows, looseTools };
 
 if (HANDHELD) renderer.domElement.addEventListener('webglcontextrestored', () => location.reload());
 renderer.setAnimationLoop(frame);
